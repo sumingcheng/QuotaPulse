@@ -66,6 +66,8 @@ public enum PulseFormatting {
         let cdxText = codex.headlineRemainingPercent.map { "\($0)%" } ?? "--"
 
         switch style {
+        case .stacked:
+            return "CPU \(cpuText) AGY \(agyText) / MEM \(memText) CDX \(cdxText)"
         case .standard:
             return "CPU \(cpuText)  MEM \(memText)  AGY \(agyText)  CDX \(cdxText)"
         case .compact:

@@ -1,15 +1,171 @@
 import AppKit
 import QuotaPulseCore
 
-/// Renders a crisp, tabular-digit NSAttributedString directly onto NSStatusBarButton.
-/// Avoids SwiftUI layout overhead in the menu bar so 2-second ticks cost virtually zero CPU.
+/// Renders the menu bar telemetry directly via AppKit (NSAttributedString or lazy NSImage).
+/// Avoids SwiftUI layout overhead in the status bar so 2-second ticks cost virtually zero CPU.
 @MainActor
 enum StatusBarRenderer {
     private static let tagFont = NSFont.systemFont(ofSize: 9.5, weight: .semibold)
     private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 12.0, weight: .medium)
     private static let sepFont = NSFont.systemFont(ofSize: 10.5, weight: .regular)
 
-    static func render(
+    private static let stackedTagFont = NSFont.systemFont(ofSize: 7.5, weight: .bold)
+    private static let stackedValueFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
+
+    static func apply(
+        to button: NSStatusBarButton,
+        system: SystemSnapshot,
+        agy: ProviderQuotaSnapshot,
+        codex: ProviderQuotaSnapshot,
+        style: MenuBarStyle,
+        memoryUnit: MemoryDisplayUnit
+    ) {
+        switch style {
+        case .stacked:
+            button.attributedTitle = NSAttributedString(string: "")
+            button.imagePosition = .imageOnly
+            button.image = renderStackedImage(
+                system: system,
+                agy: agy,
+                codex: codex,
+                memoryUnit: memoryUnit
+            )
+        case .standard, .compact:
+            button.image = nil
+            button.imagePosition = .noImage
+            button.attributedTitle = renderSingleLine(
+                system: system,
+                agy: agy,
+                codex: codex,
+                style: style,
+                memoryUnit: memoryUnit
+            )
+        }
+    }
+
+    // MARK: - Dual-Row Stacked Image (~108pt wide, MacBook Pro notch-friendly)
+
+    static func renderStackedImage(
+        system: SystemSnapshot,
+        agy: ProviderQuotaSnapshot,
+        codex: ProviderQuotaSnapshot,
+        memoryUnit: MemoryDisplayUnit
+    ) -> NSImage {
+        let cpuText = "\(Int(system.cpu.totalPercent.rounded()))%"
+        let cpuColor = usageValueColor(percent: system.cpu.totalPercent, warnAt: 78, critAt: 92)
+
+        let memText: String
+        switch memoryUnit {
+        case .percent:
+            memText = "\(Int(system.memory.usedPercent.rounded()))%"
+        case .gigabytes:
+            memText = PulseFormatting.formatGB(system.memory.usedBytes, compact: true)
+        }
+        let memColor = memoryValueColor(memory: system.memory)
+
+        let agyPct = agy.headlineRemainingPercent
+        let agyText = agyPct.map { "\($0)%" } ?? (agy.status == .loading ? "…" : "--")
+        let agyColor = quotaValueColor(remainingPercent: agyPct, status: agy.status)
+
+        let cdxPct = codex.headlineRemainingPercent
+        let cdxText = cdxPct.map { "\($0)%" } ?? (codex.status == .loading ? "…" : "--")
+        let cdxColor = quotaValueColor(remainingPercent: cdxPct, status: codex.status)
+
+        let leftColWidth: CGFloat = (memoryUnit == .gigabytes) ? 56 : 48
+        let rightColWidth: CGFloat = 48
+        let dividerGap: CGFloat = 9
+        let padX: CGFloat = 3
+        let totalWidth = padX * 2 + leftColWidth + dividerGap + rightColWidth
+        let totalHeight: CGFloat = 22
+
+        let image = NSImage(size: NSSize(width: totalWidth, height: totalHeight), flipped: true) { rect in
+            let tagColor = NSColor.secondaryLabelColor
+
+            // Left column: Hardware (CPU / MEM)
+            drawStackedCell(
+                tag: "CPU",
+                value: cpuText,
+                tagColor: tagColor,
+                valueColor: cpuColor,
+                x: padX,
+                y: 0.5,
+                width: leftColWidth
+            )
+            drawStackedCell(
+                tag: "MEM",
+                value: memText,
+                tagColor: tagColor,
+                valueColor: memColor,
+                x: padX,
+                y: 11.0,
+                width: leftColWidth
+            )
+
+            // Subtle vertical hairline separator between Hardware and AI Quotas
+            let divX = padX + leftColWidth + (dividerGap / 2.0)
+            NSColor.tertiaryLabelColor.withAlphaComponent(0.45).setFill()
+            NSRect(x: divX, y: 3.5, width: 0.75, height: rect.height - 7.0).fill()
+
+            // Right column: AI Quotas (AGY / CDX)
+            let rightX = padX + leftColWidth + dividerGap
+            drawStackedCell(
+                tag: "AGY",
+                value: agyText,
+                tagColor: tagColor,
+                valueColor: agyColor,
+                x: rightX,
+                y: 0.5,
+                width: rightColWidth
+            )
+            drawStackedCell(
+                tag: "CDX",
+                value: cdxText,
+                tagColor: tagColor,
+                valueColor: cdxColor,
+                x: rightX,
+                y: 11.0,
+                width: rightColWidth
+            )
+
+            return true
+        }
+
+        image.isTemplate = false
+        return image
+    }
+
+    private static func drawStackedCell(
+        tag: String,
+        value: String,
+        tagColor: NSColor,
+        valueColor: NSColor,
+        x: CGFloat,
+        y: CGFloat,
+        width: CGFloat
+    ) {
+        let tagAttr = NSAttributedString(
+            string: tag,
+            attributes: [
+                .font: stackedTagFont,
+                .foregroundColor: tagColor
+            ]
+        )
+        let valAttr = NSAttributedString(
+            string: value,
+            attributes: [
+                .font: stackedValueFont,
+                .foregroundColor: valueColor
+            ]
+        )
+
+        let valSize = valAttr.size()
+        tagAttr.draw(at: NSPoint(x: x, y: y + 1.4))
+        valAttr.draw(at: NSPoint(x: x + width - valSize.width, y: y))
+    }
+
+    // MARK: - Single-Line Attributed Title (Standard & Compact)
+
+    static func renderSingleLine(
         system: SystemSnapshot,
         agy: ProviderQuotaSnapshot,
         codex: ProviderQuotaSnapshot,
@@ -42,40 +198,13 @@ enum StatusBarRenderer {
         let isCompact = (style == .compact)
         let separator = isCompact ? " · " : "  "
 
-        appendMetric(
-            into: result,
-            tag: isCompact ? "C" : "CPU",
-            value: cpuText,
-            valueColor: cpuColor,
-            compact: isCompact
-        )
+        appendMetric(into: result, tag: isCompact ? "C" : "CPU", value: cpuText, valueColor: cpuColor)
         appendSeparator(into: result, text: separator)
-
-        appendMetric(
-            into: result,
-            tag: isCompact ? "M" : "MEM",
-            value: memText,
-            valueColor: memColor,
-            compact: isCompact
-        )
+        appendMetric(into: result, tag: isCompact ? "M" : "MEM", value: memText, valueColor: memColor)
         appendSeparator(into: result, text: separator)
-
-        appendMetric(
-            into: result,
-            tag: isCompact ? "A" : "AGY",
-            value: agyText,
-            valueColor: agyColor,
-            compact: isCompact
-        )
+        appendMetric(into: result, tag: isCompact ? "A" : "AGY", value: agyText, valueColor: agyColor)
         appendSeparator(into: result, text: separator)
-
-        appendMetric(
-            into: result,
-            tag: isCompact ? "X" : "CDX",
-            value: cdxText,
-            valueColor: cdxColor,
-            compact: isCompact
-        )
+        appendMetric(into: result, tag: isCompact ? "X" : "CDX", value: cdxText, valueColor: cdxColor)
 
         return result
     }
@@ -84,21 +213,19 @@ enum StatusBarRenderer {
         into target: NSMutableAttributedString,
         tag: String,
         value: String,
-        valueColor: NSColor,
-        compact: Bool
+        valueColor: NSColor
     ) {
         let tagAttrs: [NSAttributedString.Key: Any] = [
             .font: tagFont,
             .foregroundColor: NSColor.secondaryLabelColor,
             .baselineOffset: 0.7
         ]
-        let gap = compact ? " " : " "
         let valueAttrs: [NSAttributedString.Key: Any] = [
             .font: valueFont,
             .foregroundColor: valueColor
         ]
 
-        target.append(NSAttributedString(string: tag + gap, attributes: tagAttrs))
+        target.append(NSAttributedString(string: tag + " ", attributes: tagAttrs))
         target.append(NSAttributedString(string: value, attributes: valueAttrs))
     }
 

@@ -22,12 +22,20 @@
 
 ---
 
-## Menu Bar Preview
+## Preview
+
+<p align="center">
+  <img src="assets/preview.png" width="440" alt="QuotaPulse Menu Bar and Popover Live Preview" />
+</p>
 
 ```text
-Standard:   CPU 18%  MEM 64%  AGY 96%  CDX 56%
-Compact:    C 18% · M 64% · A 96% · X 56%
-GB Mode:    CPU 18%  MEM 10.2G  AGY 96%  CDX 56%
+Stacked (Default, ~108pt, MacBook notch-friendly):
+  CPU 12% | AGY 96%
+  MEM 80% | CDX 56%
+
+Standard (~222pt):  CPU 12%  MEM 80%  AGY 96%  CDX 56%
+Compact  (~181pt):  C 12% · M 80% · A 96% · X 56%
+GB Mode:            CPU 12%  MEM 12.8G  AGY 96%  CDX 56%
 ```
 
 - **Monospaced tabular digits** prevent menu bar width jitter as values change.

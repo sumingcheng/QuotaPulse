@@ -58,7 +58,7 @@ final class MonitorStore: ObservableObject {
            let parsed = MenuBarStyle(rawValue: rawStyle) {
             self.menuBarStyle = parsed
         } else {
-            self.menuBarStyle = .standard
+            self.menuBarStyle = .stacked
         }
 
         if let rawUnit = defaults.string(forKey: Keys.memoryUnit),
@@ -173,6 +173,20 @@ final class MonitorStore: ObservableObject {
 
     var lastQuotaUpdate: Date? {
         [agy.updatedAt, codex.updatedAt].compactMap { $0 }.max()
+    }
+
+    func applyPreviewData(
+        system: SystemSnapshot,
+        agy: ProviderQuotaSnapshot,
+        codex: ProviderQuotaSnapshot,
+        cpuHistory: [Double],
+        memoryHistory: [Double]
+    ) {
+        self.system = system
+        self.agy = agy
+        self.codex = codex
+        self.cpuHistory = cpuHistory
+        self.memoryHistory = memoryHistory
     }
 
     private func sampleSystemAsync() {

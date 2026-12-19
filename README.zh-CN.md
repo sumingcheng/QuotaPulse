@@ -22,12 +22,20 @@
 
 ---
 
-## 菜单栏效果预览
+## 实机效果预览
+
+<p align="center">
+  <img src="assets/preview.png" width="440" alt="QuotaPulse 菜单栏与弹窗实机预览" />
+</p>
 
 ```text
-标准模式:   CPU 18%  MEM 64%  AGY 96%  CDX 56%
-紧凑模式:   C 18% · M 64% · A 96% · X 56%
-GB 显示:    CPU 18%  MEM 10.2G  AGY 96%  CDX 56%
+双行模式（默认，约 108pt，专为 MacBook 刘海屏防遮挡设计）:
+  CPU 12% | AGY 96%
+  MEM 80% | CDX 56%
+
+标准单行（约 222pt）:  CPU 12%  MEM 80%  AGY 96%  CDX 56%
+紧凑单行（约 181pt）:  C 12% · M 80% · A 96% · X 56%
+GB 显示模式:          CPU 12%  MEM 12.8G  AGY 96%  CDX 56%
 ```
 
 - **等宽数字渲染**（`monospacedDigit`）：数值跳动时菜单栏宽度纹丝不动，零抖动。

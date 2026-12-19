@@ -42,6 +42,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatusBarTitle()
         store.start()
 
+        if CommandLine.arguments.contains("--show-popover") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self, let button = self.statusItem?.button else { return }
+                self.togglePopover(anchor: button)
+            }
+        }
+
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
@@ -62,7 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateStatusBarTitle() {
         guard let store, let button = statusItem?.button else { return }
-        button.attributedTitle = StatusBarRenderer.render(
+        StatusBarRenderer.apply(
+            to: button,
             system: store.system,
             agy: store.agy,
             codex: store.codex,
@@ -125,10 +133,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(.separator())
 
-        let toggleStyleTitle = store.menuBarStyle == .standard ? "切换为紧凑模式" : "切换为标准模式"
-        let styleItem = NSMenuItem(title: toggleStyleTitle, action: #selector(menuToggleStyle), keyEquivalent: "")
-        styleItem.target = self
-        menu.addItem(styleItem)
+        let styleSubmenu = NSMenu()
+        for style in MenuBarStyle.allCases {
+            let item = NSMenuItem(title: style.displayName, action: #selector(menuSelectStyle(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = style.rawValue
+            item.state = (store.menuBarStyle == style) ? .on : .off
+            styleSubmenu.addItem(item)
+        }
+        let styleParent = NSMenuItem(title: "菜单栏样式", action: nil, keyEquivalent: "")
+        styleParent.submenu = styleSubmenu
+        menu.addItem(styleParent)
 
         let toggleUnitTitle = store.memoryUnit == .percent ? "内存改为显示 GB" : "内存改为显示百分比"
         let unitItem = NSMenuItem(title: toggleUnitTitle, action: #selector(menuToggleMemoryUnit), keyEquivalent: "")
@@ -155,9 +170,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store?.refreshQuotasNow()
     }
 
-    @objc private func menuToggleStyle() {
-        guard let store else { return }
-        store.menuBarStyle = (store.menuBarStyle == .standard) ? .compact : .standard
+    @objc private func menuSelectStyle(_ sender: NSMenuItem) {
+        guard let store, let raw = sender.representedObject as? String, let style = MenuBarStyle(rawValue: raw) else { return }
+        store.menuBarStyle = style
     }
 
     @objc private func menuToggleMemoryUnit() {

@@ -56,6 +56,23 @@ if CommandLine.arguments.contains("--probe") {
     exit(0)
 }
 
+if let idx = CommandLine.arguments.firstIndex(of: "--render-preview"),
+   idx + 1 < CommandLine.arguments.count {
+    let outDir = URL(fileURLWithPath: CommandLine.arguments[idx + 1])
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    Task { @MainActor in
+        do {
+            try await PreviewRenderer.renderLiveShowcase(to: outDir)
+            exit(0)
+        } catch {
+            fputs("Preview render error: \(error)\n", stderr)
+            exit(1)
+        }
+    }
+    app.run()
+}
+
 @MainActor
 func launchApp() {
     let app = NSApplication.shared

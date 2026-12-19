@@ -315,7 +315,7 @@ struct PopoverView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 120)
+                .frame(width: 156)
             }
 
             HStack {
