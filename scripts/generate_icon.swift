@@ -32,48 +32,48 @@ func renderIcon(pixelSize: Int) -> Data? {
     guard let ctx = NSGraphicsContext(bitmapImageRep: rep)?.cgContext else { return nil }
     NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
 
-    // macOS app icon outer inset (~10%) and superellipse-style rounded rect
+    // macOS squircle inset
     let inset = size * 0.09
     let rect = CGRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2)
     let cornerRadius = rect.width * 0.225
     let roundedPath = CGPath(roundedRect: rect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
 
-    // Subtle drop shadow
+    // Soft outer shadow
     ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -size * 0.02), blur: size * 0.04, color: CGColor(gray: 0, alpha: 0.35))
+    ctx.setShadow(offset: CGSize(width: 0, height: -size * 0.02), blur: size * 0.04, color: CGColor(gray: 0, alpha: 0.32))
     ctx.addPath(roundedPath)
-    ctx.setFillColor(CGColor(red: 0.07, green: 0.09, blue: 0.13, alpha: 1.0))
+    ctx.setFillColor(CGColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 1.0))
     ctx.fillPath()
     ctx.restoreGState()
 
-    // Background deep slate gradient clipped to rounded rect
+    // Clip to squircle
     ctx.saveGState()
     ctx.addPath(roundedPath)
     ctx.clip()
 
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let cs = CGColorSpaceCreateDeviceRGB()
     let bgColors = [
-        CGColor(red: 0.13, green: 0.17, blue: 0.25, alpha: 1.0),
-        CGColor(red: 0.06, green: 0.08, blue: 0.12, alpha: 1.0)
+        CGColor(red: 0.14, green: 0.16, blue: 0.21, alpha: 1.0),
+        CGColor(red: 0.06, green: 0.07, blue: 0.10, alpha: 1.0)
     ] as CFArray
-    if let bgGradient = CGGradient(colorsSpace: colorSpace, colors: bgColors, locations: [0.0, 1.0]) {
+    if let bgGrad = CGGradient(colorsSpace: cs, colors: bgColors, locations: [0.0, 1.0]) {
         ctx.drawLinearGradient(
-            bgGradient,
+            bgGrad,
             start: CGPoint(x: rect.midX, y: rect.maxY),
             end: CGPoint(x: rect.midX, y: rect.minY),
             options: []
         )
     }
 
-    // Subtle top ambient glow
+    // Subtle Apple ambient radial sheen
     let glowColors = [
-        CGColor(red: 0.16, green: 0.78, blue: 0.72, alpha: 0.22),
-        CGColor(red: 0.16, green: 0.78, blue: 0.72, alpha: 0.0)
+        CGColor(red: 0.19, green: 0.82, blue: 0.54, alpha: 0.18),
+        CGColor(red: 0.19, green: 0.82, blue: 0.54, alpha: 0.0)
     ] as CFArray
-    if let glow = CGGradient(colorsSpace: colorSpace, colors: glowColors, locations: [0.0, 1.0]) {
+    if let glow = CGGradient(colorsSpace: cs, colors: glowColors, locations: [0.0, 1.0]) {
         ctx.drawRadialGradient(
             glow,
-            startCenter: CGPoint(x: rect.midX, y: rect.midY + rect.height * 0.1),
+            startCenter: CGPoint(x: rect.midX + rect.width * 0.18, y: rect.midY + rect.height * 0.18),
             startRadius: 0,
             endCenter: CGPoint(x: rect.midX, y: rect.midY),
             endRadius: rect.width * 0.55,
@@ -81,68 +81,69 @@ func renderIcon(pixelSize: Int) -> Data? {
         )
     }
 
-    // Crisp pulse waveform
-    let w = rect.width
-    let h = rect.height
-    let ox = rect.minX
-    let oy = rect.minY
+    // Minimalist Ring + Top-Right Pulse Dot matching our menu bar mark
+    let center = CGPoint(x: rect.midX, y: rect.midY)
+    let radius = rect.width * 0.29
+    let strokeWidth = rect.width * 0.092
 
-    let wavePoints: [(CGFloat, CGFloat)] = [
-        (0.14, 0.50),
-        (0.30, 0.50),
-        (0.38, 0.62),
-        (0.46, 0.26),
-        (0.55, 0.78),
-        (0.64, 0.38),
-        (0.71, 0.50),
-        (0.86, 0.50)
-    ]
-
-    let wavePath = CGMutablePath()
-    for (idx, pt) in wavePoints.enumerated() {
-        let p = CGPoint(x: ox + pt.0 * w, y: oy + pt.1 * h)
-        if idx == 0 {
-            wavePath.move(to: p)
-        } else {
-            wavePath.addLine(to: p)
-        }
-    }
-
-    // Soft teal bloom behind pulse line
+    // Subtle track underneath
     ctx.saveGState()
-    ctx.addPath(wavePath)
-    ctx.setStrokeColor(CGColor(red: 0.20, green: 0.90, blue: 0.75, alpha: 0.45))
-    ctx.setLineWidth(size * 0.085)
-    ctx.setLineCap(.round)
-    ctx.setLineJoin(.round)
-    ctx.setShadow(offset: .zero, blur: size * 0.05, color: CGColor(red: 0.15, green: 0.85, blue: 0.75, alpha: 0.7))
+    ctx.addArc(center: center, radius: radius, startAngle: 0, endAngle: .pi * 2, clockwise: false)
+    ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.08))
+    ctx.setLineWidth(strokeWidth)
     ctx.strokePath()
     ctx.restoreGState()
 
-    // Foreground crisp gradient pulse line
+    // Crisp luminous 275° ring arc (opening at 45° top-right)
+    let arcPath = CGMutablePath()
+    arcPath.addArc(
+        center: center,
+        radius: radius,
+        startAngle: 86 * .pi / 180,
+        endAngle: 4 * .pi / 180,
+        clockwise: false
+    )
     ctx.saveGState()
-    ctx.addPath(wavePath)
-    ctx.setLineWidth(size * 0.052)
+    ctx.addPath(arcPath)
+    ctx.setLineWidth(strokeWidth)
     ctx.setLineCap(.round)
-    ctx.setLineJoin(.round)
     ctx.replacePathWithStrokedPath()
     ctx.clip()
 
-    let lineColors = [
-        CGColor(red: 0.35, green: 0.75, blue: 1.00, alpha: 1.0),
-        CGColor(red: 0.22, green: 0.94, blue: 0.72, alpha: 1.0)
+    let arcColors = [
+        CGColor(red: 0.25, green: 0.65, blue: 1.00, alpha: 1.0),
+        CGColor(red: 0.19, green: 0.86, blue: 0.50, alpha: 1.0)
     ] as CFArray
-    if let lineGrad = CGGradient(colorsSpace: colorSpace, colors: lineColors, locations: [0.0, 1.0]) {
+    if let arcGrad = CGGradient(colorsSpace: cs, colors: arcColors, locations: [0.0, 1.0]) {
         ctx.drawLinearGradient(
-            lineGrad,
-            start: CGPoint(x: ox + w * 0.14, y: rect.midY),
-            end: CGPoint(x: ox + w * 0.86, y: rect.midY),
+            arcGrad,
+            start: CGPoint(x: center.x - radius, y: center.y - radius),
+            end: CGPoint(x: center.x + radius, y: center.y + radius),
             options: []
         )
     }
     ctx.restoreGState()
 
-    // Subtle inner rim highlight
+    // Floating emerald spark dot at 45° top-right
+    let angle = 45.0 * Double.pi / 180.0
+    let dotCenter = CGPoint(
+        x: center.x + CGFloat(cos(angle)) * radius,
+        y: center.y + CGFloat(sin(angle)) * radius
+    )
+    let dotRadius = strokeWidth * 0.64
+    let dotRect = CGRect(
+        x: dotCenter.x - dotRadius,
+        y: dotCenter.y - dotRadius,
+        width: dotRadius * 2,
+        height: dotRadius * 2
+    )
+    ctx.saveGState()
+    ctx.setShadow(offset: .zero, blur: size * 0.04, color: CGColor(red: 0.20, green: 0.90, blue: 0.55, alpha: 0.75))
+    ctx.setFillColor(CGColor(red: 0.24, green: 0.90, blue: 0.54, alpha: 1.0))
+    ctx.fillEllipse(in: dotRect)
+    ctx.restoreGState()
+
+    // Specular Apple inner rim highlight
     ctx.addPath(roundedPath)
     ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.14))
     ctx.setLineWidth(max(1.0, size * 0.012))

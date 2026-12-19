@@ -37,8 +37,7 @@ struct PopoverView: View {
 
     private var headerBar: some View {
         HStack(spacing: 5) {
-            Image(systemName: "waveform.path.ecg")
-                .font(.system(size: 10.5, weight: .semibold))
+            BrandMarkView(size: 11.5)
                 .foregroundStyle(.secondary)
 
             Text("QuotaPulse")
@@ -485,6 +484,32 @@ private struct RingGaugeTile: View {
 
     private var clampedProgress: CGFloat {
         CGFloat(min(1.0, max(0.0, progress)))
+    }
+}
+
+// MARK: - Minimalist Ring & Dot Brand Mark
+
+private struct BrandMarkView: View {
+    let size: CGFloat
+
+    var body: some View {
+        let stroke = max(1.4, size * 0.145)
+        let radius = (size - stroke) / 2.0
+        ZStack {
+            Circle()
+                .trim(from: 0.0, to: 0.772)
+                .stroke(style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+                .rotationEffect(.degrees(-4))
+                .frame(width: radius * 2, height: radius * 2)
+
+            Circle()
+                .frame(width: stroke * 1.45, height: stroke * 1.45)
+                .offset(
+                    x: cos(-Double.pi / 4.0) * radius,
+                    y: sin(-Double.pi / 4.0) * radius
+                )
+        }
+        .frame(width: size, height: size)
     }
 }
 

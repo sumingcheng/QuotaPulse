@@ -55,7 +55,7 @@ enum StatusBarRenderer {
         }
     }
 
-    // MARK: - Single Minimalist Apple-Native Icon (18x18pt, zero clutter)
+    // MARK: - Minimalist Apple-Style Ring & Pulse Dot Icon (18x18pt vector)
 
     static func renderSingleIconImage(
         system: SystemSnapshot,
@@ -63,50 +63,54 @@ enum StatusBarRenderer {
         codex: ProviderQuotaSnapshot
     ) -> NSImage {
         let alertColor = overallAlertColor(system: system, agy: agy, codex: codex)
-        let config = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold)
-        let baseSymbol = NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "QuotaPulse")?
-            .withSymbolConfiguration(config)
+        return renderBrandMarkImage(alertColor: alertColor)
+    }
 
-        // When healthy, return a pure native template SF Symbol so macOS applies exact vibrancy.
-        if alertColor == nil, let sym = baseSymbol {
-            sym.isTemplate = true
-            return sym
-        }
-
-        // When an alert threshold triggers, composite a subtle 4.5pt Apple status dot at top-right.
-        let canvasSize = NSSize(width: 20, height: 18)
+    /// Bespoke vector icon: crisp 275° rounded ring + floating spark dot nested at 45° top-right.
+    /// Pure monochrome template when healthy; the nested dot itself tints orange/red on alert.
+    static func renderBrandMarkImage(alertColor: NSColor?) -> NSImage {
+        let canvasSize = NSSize(width: 18, height: 18)
         let img = NSImage(size: canvasSize, flipped: false) { rect in
-            if let sym = baseSymbol {
-                let symSize = sym.size
-                let drawRect = NSRect(
-                    x: (rect.width - symSize.width) / 2.0 - 0.5,
-                    y: (rect.height - symSize.height) / 2.0,
-                    width: symSize.width,
-                    height: symSize.height
-                )
-                let tinted = NSImage(size: symSize, flipped: false) { sRect in
-                    sym.draw(in: sRect)
-                    NSColor.labelColor.set()
-                    sRect.fill(using: .sourceAtop)
-                    return true
-                }
-                tinted.draw(in: drawRect)
-            }
+            let center = NSPoint(x: rect.midX, y: rect.midY)
+            let radius: CGFloat = 6.1
+            let strokeWidth: CGFloat = 1.85
 
-            if let dotColor = alertColor {
-                let dotDiameter: CGFloat = 4.5
-                let dotRect = NSRect(
-                    x: rect.width - dotDiameter - 0.5,
-                    y: rect.height - dotDiameter - 1.0,
-                    width: dotDiameter,
-                    height: dotDiameter
-                )
-                dotColor.setFill()
-                NSBezierPath(ovalIn: dotRect).fill()
-            }
+            // Ring arc: leaves a clean optical notch around 45° (top-right in non-flipped coords)
+            let ringPath = NSBezierPath()
+            ringPath.appendArc(
+                withCenter: center,
+                radius: radius,
+                startAngle: 86,
+                endAngle: 4,
+                clockwise: false
+            )
+            ringPath.lineWidth = strokeWidth
+            ringPath.lineCapStyle = .round
+
+            let ringColor: NSColor = (alertColor == nil) ? .black : .labelColor
+            ringColor.setStroke()
+            ringPath.stroke()
+
+            // Floating pulse dot nestled cleanly inside the 45° top-right gap
+            let angleRad = 45.0 * Double.pi / 180.0
+            let dotCenter = NSPoint(
+                x: center.x + CGFloat(cos(angleRad)) * radius,
+                y: center.y + CGFloat(sin(angleRad)) * radius
+            )
+            let dotRadius: CGFloat = 1.65
+            let dotRect = NSRect(
+                x: dotCenter.x - dotRadius,
+                y: dotCenter.y - dotRadius,
+                width: dotRadius * 2,
+                height: dotRadius * 2
+            )
+            let dotColor: NSColor = alertColor ?? ringColor
+            dotColor.setFill()
+            NSBezierPath(ovalIn: dotRect).fill()
+
             return true
         }
-        img.isTemplate = false
+        img.isTemplate = (alertColor == nil)
         return img
     }
 
