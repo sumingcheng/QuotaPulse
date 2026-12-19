@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import QuotaPulseCore
 import SwiftUI
 
@@ -8,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var popover: NSPopover?
     private var store: MonitorStore?
     private var wakeObserver: NSObjectProtocol?
+    private let popoverWidth: CGFloat = 296
+    private let defaultPopoverHeight: CGFloat = 136
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Prevent duplicate menu bar icons if launched more than once
@@ -107,12 +110,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             created.behavior = .transient
             created.animates = true
             created.delegate = self
+            created.contentSize = NSSize(width: popoverWidth, height: defaultPopoverHeight)
+
             let hosting = NSHostingController(
-                rootView: PopoverView(store: store, onQuit: {
-                    NSApp.terminate(nil)
-                })
+                rootView: PopoverView(
+                    store: store,
+                    onQuit: {
+                        NSApp.terminate(nil)
+                    },
+                    onPreferredHeightChange: { [weak self] height in
+                        self?.updatePopoverHeight(height)
+                    }
+                )
             )
-            hosting.sizingOptions = [.preferredContentSize]
+            // Disable automatic NSHostingController sizing so AppKit & SwiftUI never fight during expansion.
+            hosting.sizingOptions = []
             created.contentViewController = hosting
             self.popover = created
             pop = created
@@ -122,6 +134,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         NSApp.activate(ignoringOtherApps: true)
         pop.contentViewController?.view.window?.makeKey()
+    }
+
+    private func updatePopoverHeight(_ targetHeight: CGFloat) {
+        let clamped = max(120, min(420, ceil(targetHeight)))
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let pop = self.popover else { return }
+            guard abs(pop.contentSize.height - clamped) > 0.5 else { return }
+
+            let targetSize = NSSize(width: self.popoverWidth, height: clamped)
+            if pop.isShown {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.18
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    ctx.allowsImplicitAnimation = true
+                    pop.contentSize = targetSize
+                }
+            } else {
+                pop.contentSize = targetSize
+            }
+        }
     }
 
     func popoverDidClose(_ notification: Notification) {

@@ -4,6 +4,7 @@ import SwiftUI
 struct PopoverView: View {
     @ObservedObject var store: MonitorStore
     var onQuit: () -> Void
+    var onPreferredHeightChange: ((CGFloat) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var selectedRing: RingKind?
@@ -20,17 +21,29 @@ struct PopoverView: View {
 
             if let selected = selectedRing {
                 detailDrawer(for: selected)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.opacity)
             }
 
             if showSettings {
                 settingsCard
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.opacity)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .frame(width: 296)
+        .frame(width: 296, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: PopoverContentHeightKey.self, value: geo.size.height)
+            }
+        )
+        .onPreferenceChange(PopoverContentHeightKey.self) { height in
+            guard height > 1 else { return }
+            onPreferredHeightChange?(ceil(height))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .clipped()
     }
 
     // MARK: - Minimal Header
@@ -56,7 +69,7 @@ struct PopoverView: View {
                 helpText: "偏好设置",
                 isActive: showSettings
             ) {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                withAnimation(.easeInOut(duration: 0.16)) {
                     showSettings.toggle()
                     if showSettings { selectedRing = nil }
                 }
@@ -133,7 +146,7 @@ struct PopoverView: View {
     }
 
     private func toggleSelection(_ kind: RingKind) {
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+        withAnimation(.easeInOut(duration: 0.16)) {
             selectedRing = (selectedRing == kind) ? nil : kind
             if selectedRing != nil { showSettings = false }
         }
@@ -484,6 +497,13 @@ private struct RingGaugeTile: View {
 
     private var clampedProgress: CGFloat {
         CGFloat(min(1.0, max(0.0, progress)))
+    }
+}
+
+private struct PopoverContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 
