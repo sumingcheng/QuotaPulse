@@ -20,7 +20,19 @@ enum StatusBarRenderer {
         style: MenuBarStyle,
         memoryUnit: MemoryDisplayUnit
     ) {
+        button.toolTip = PulseFormatting.menuBarSummaryText(
+            system: system,
+            agy: agy,
+            codex: codex,
+            style: .icon,
+            memoryUnit: memoryUnit
+        )
+
         switch style {
+        case .icon:
+            button.attributedTitle = NSAttributedString(string: "")
+            button.imagePosition = .imageOnly
+            button.image = renderSingleIconImage(system: system, agy: agy, codex: codex)
         case .stacked:
             button.attributedTitle = NSAttributedString(string: "")
             button.imagePosition = .imageOnly
@@ -41,6 +53,79 @@ enum StatusBarRenderer {
                 memoryUnit: memoryUnit
             )
         }
+    }
+
+    // MARK: - Single Minimalist Apple-Native Icon (18x18pt, zero clutter)
+
+    static func renderSingleIconImage(
+        system: SystemSnapshot,
+        agy: ProviderQuotaSnapshot,
+        codex: ProviderQuotaSnapshot
+    ) -> NSImage {
+        let alertColor = overallAlertColor(system: system, agy: agy, codex: codex)
+        let config = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold)
+        let baseSymbol = NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "QuotaPulse")?
+            .withSymbolConfiguration(config)
+
+        // When healthy, return a pure native template SF Symbol so macOS applies exact vibrancy.
+        if alertColor == nil, let sym = baseSymbol {
+            sym.isTemplate = true
+            return sym
+        }
+
+        // When an alert threshold triggers, composite a subtle 4.5pt Apple status dot at top-right.
+        let canvasSize = NSSize(width: 20, height: 18)
+        let img = NSImage(size: canvasSize, flipped: false) { rect in
+            if let sym = baseSymbol {
+                let symSize = sym.size
+                let drawRect = NSRect(
+                    x: (rect.width - symSize.width) / 2.0 - 0.5,
+                    y: (rect.height - symSize.height) / 2.0,
+                    width: symSize.width,
+                    height: symSize.height
+                )
+                let tinted = NSImage(size: symSize, flipped: false) { sRect in
+                    sym.draw(in: sRect)
+                    NSColor.labelColor.set()
+                    sRect.fill(using: .sourceAtop)
+                    return true
+                }
+                tinted.draw(in: drawRect)
+            }
+
+            if let dotColor = alertColor {
+                let dotDiameter: CGFloat = 4.5
+                let dotRect = NSRect(
+                    x: rect.width - dotDiameter - 0.5,
+                    y: rect.height - dotDiameter - 1.0,
+                    width: dotDiameter,
+                    height: dotDiameter
+                )
+                dotColor.setFill()
+                NSBezierPath(ovalIn: dotRect).fill()
+            }
+            return true
+        }
+        img.isTemplate = false
+        return img
+    }
+
+    private static func overallAlertColor(
+        system: SystemSnapshot,
+        agy: ProviderQuotaSnapshot,
+        codex: ProviderQuotaSnapshot
+    ) -> NSColor? {
+        let minQuota = [agy.headlineRemainingPercent, codex.headlineRemainingPercent]
+            .compactMap { $0 }
+            .min()
+
+        if system.cpu.totalPercent >= 92 || system.memory.pressure == .critical || (minQuota ?? 100) <= 10 {
+            return .systemRed
+        }
+        if system.cpu.totalPercent >= 85 || (minQuota ?? 100) <= 20 {
+            return .systemOrange
+        }
+        return nil
     }
 
     // MARK: - Dual-Row Stacked Image (~108pt wide, MacBook Pro notch-friendly)

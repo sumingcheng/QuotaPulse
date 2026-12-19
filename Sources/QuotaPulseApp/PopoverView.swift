@@ -352,16 +352,16 @@ struct PopoverView: View {
 
     private var settingsCard: some View {
         VStack(alignment: .leading, spacing: 7) {
-            settingRow("样式") {
+            settingRow("状态栏") {
                 Picker("", selection: $store.menuBarStyle) {
                     ForEach(MenuBarStyle.allCases) { style in
                         Text(style.displayName).tag(style)
                     }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.menu)
                 .labelsHidden()
                 .controlSize(.small)
-                .frame(width: 146)
+                .frame(width: 106, alignment: .trailing)
             }
 
             settingRow("内存") {

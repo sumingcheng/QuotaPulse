@@ -198,6 +198,7 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
 // MARK: - User Preferences
 
 public enum MenuBarStyle: String, CaseIterable, Sendable, Identifiable {
+    case icon
     case stacked
     case standard
     case compact
@@ -206,9 +207,10 @@ public enum MenuBarStyle: String, CaseIterable, Sendable, Identifiable {
 
     public var displayName: String {
         switch self {
-        case .stacked: return "双行"
-        case .standard: return "标准"
-        case .compact: return "紧凑"
+        case .icon: return "仅图标"
+        case .stacked: return "双行数值"
+        case .standard: return "标准单行"
+        case .compact: return "紧凑单行"
         }
     }
 }

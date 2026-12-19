@@ -31,7 +31,7 @@ enum PreviewRenderer {
         let memHistory = buildSparkline(realSamples: memSamples, targetCount: 20)
 
         let store = MonitorStore()
-        store.menuBarStyle = .stacked
+        store.menuBarStyle = .icon
         store.memoryUnit = .percent
         store.applyPreviewData(
             system: latestSys,
@@ -224,16 +224,14 @@ enum PreviewRenderer {
             barHairline.setFill()
             NSRect(x: 0, y: canvasH - barH, width: canvasW, height: 0.5).fill()
 
-            // Actual QuotaPulse dual-row status item
-            let stackedImg = StatusBarRenderer.renderStackedImage(
+            // Single sleek Apple-native icon in the top menu bar
+            let iconImg = StatusBarRenderer.renderSingleIconImage(
                 system: system,
                 agy: agy,
-                codex: codex,
-                memoryUnit: .percent
+                codex: codex
             )
-            let pillPadX: CGFloat = 6
-            let pillW = stackedImg.size.width + pillPadX * 2
-            let pillH: CGFloat = 23
+            let pillW: CGFloat = 28
+            let pillH: CGFloat = 22
             let pillX = (canvasW - pillW) / 2.0
             let pillY = canvasH - barH + (barH - pillH) / 2.0
 
@@ -242,14 +240,26 @@ enum PreviewRenderer {
                 xRadius: 5,
                 yRadius: 5
             )
-            (isDark ? NSColor.white.withAlphaComponent(0.13) : NSColor.black.withAlphaComponent(0.08)).setFill()
+            (isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.08)).setFill()
             pillPath.fill()
 
-            stackedImg.draw(in: NSRect(
-                x: pillX + pillPadX,
-                y: canvasH - barH + (barH - stackedImg.size.height) / 2.0,
-                width: stackedImg.size.width,
-                height: stackedImg.size.height
+            let drawIconSize = iconImg.size
+            let tintedIcon: NSImage
+            if iconImg.isTemplate {
+                tintedIcon = NSImage(size: drawIconSize, flipped: false) { sRect in
+                    iconImg.draw(in: sRect)
+                    (isDark ? NSColor.white : NSColor.black).withAlphaComponent(0.92).set()
+                    sRect.fill(using: .sourceAtop)
+                    return true
+                }
+            } else {
+                tintedIcon = iconImg
+            }
+            tintedIcon.draw(in: NSRect(
+                x: (canvasW - drawIconSize.width) / 2.0,
+                y: canvasH - barH + (barH - drawIconSize.height) / 2.0,
+                width: drawIconSize.width,
+                height: drawIconSize.height
             ))
 
             // Native right-aligned clock

@@ -58,7 +58,7 @@ final class MonitorStore: ObservableObject {
            let parsed = MenuBarStyle(rawValue: rawStyle) {
             self.menuBarStyle = parsed
         } else {
-            self.menuBarStyle = .stacked
+            self.menuBarStyle = .icon
         }
 
         if let rawUnit = defaults.string(forKey: Keys.memoryUnit),

@@ -31,13 +31,10 @@
 </p>
 
 ```text
-Stacked (Default, ~98pt, MacBook notch-friendly):
-  CPU 10% | AGY 96%
-  MEM 80% | CDX 56%
-
-Standard (~222pt):  CPU 10%  MEM 80%  AGY 96%  CDX 56%
-Compact  (~181pt):  C 10% · M 80% · A 96% · X 56%
-GB Mode:            CPU 10%  MEM 12.8G  AGY 96%  CDX 56%
+Icon Only (Default, ~26pt — zero menu bar clutter; hover shows live summary, subtle dot on low quota/alert)
+Stacked   (Optional, ~98pt):   CPU 8% | AGY 96%  /  MEM 82% | CDX 56%
+Standard  (Optional, ~222pt):  CPU 8%  MEM 82%  AGY 96%  CDX 56%
+Compact   (Optional, ~181pt):  C 8% · M 82% · A 96% · X 56%
 ```
 
 - **Monospaced tabular digits** prevent menu bar width jitter as values change.
