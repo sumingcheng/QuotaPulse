@@ -59,10 +59,10 @@
 
 ## 核心特性
 
+- **Apple 圆环极简小卡片（`296 × 136 pt`）**：单枚状态栏图标点击即展开 4 枚 Apple 电池/健身风格圆环（`CPU` / `内存` | `AGY` / `Codex`），轻点任意圆环按需展开详细指标，平时零视觉负担。
 - **Mach 内核直采系统指标（零子进程开销）**
   - **CPU**：直接调用 Darwin `host_processor_info` 计算内核 ticks 差值（总占用、用户态/系统态占比、核心数与 1m/5m 平均负载），绝不轮询 `top` / `ps`。
   - **内存**：采用与 macOS 活动监视器一致的算法（`App + 联动 + 压缩`），调用 `host_statistics64` 并直读内核内存压力等级（`kern.memorystatus_vm_pressure_level`）。
-  - **60 秒实时趋势线**：弹窗内置轻量 SwiftUI `Path` 折线图，无第三方图表库开销。
 - **官方本地 CLI 协议读取 AI 额度**
   - **Antigravity (`agy`)**：调用官方 `agy usage --json`，完整解析各模型分组（Gemini、Claude / GPT）的 `5h` 与 `Weekly` 剩余额度及重置倒计时。
   - **Codex (`codex`)**：通过官方 `codex app-server --stdio` JSON-RPC 2.0 协议调用 `account/rateLimits/read`，展示订阅档位、各周期余量、Credits 与重置时间，查询完毕立即回收临时进程。

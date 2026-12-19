@@ -59,10 +59,10 @@ Most developer status bar utilities either wrap a Chromium runtime (Electron) or
 
 ## Features
 
+- **Apple-Minimalist 4-Ring Popover (`296 × 136 pt`)**: Four circular Activity/Battery-style rings (`CPU`, `Memory` | `AGY`, `Codex`) in a single frosted macOS popover; tap any ring to expand its detailed breakdown on demand.
 - **Direct Mach Kernel Telemetry (Zero Subprocesses)**
   - **CPU**: Reads kernel ticks directly via `host_processor_info` (total, user, system, core count, and 1m/5m load averages). Never spawns `top` or `ps`.
   - **Memory**: Matches macOS Activity Monitor (`App + Wired + Compressed`) via `host_statistics64` plus real-time kernel memory pressure (`kern.memorystatus_vm_pressure_level`).
-  - **60-Second Sparklines**: Smooth native SwiftUI `Path` sparklines for CPU and Memory inside the popover.
 - **Native Local AI Quota Tracking**
   - **Antigravity (`agy`)**: Queries the official `agy usage --json` CLI across model groups (Gemini, Claude/GPT) and rolling windows (`5h` & `Weekly`) with live reset countdowns.
   - **Codex (`codex`)**: Speaks the official `codex app-server --stdio` JSON-RPC 2.0 protocol (`account/rateLimits/read`), surfacing plan tier, remaining window percentages, credits, and reset timers—then immediately terminates the ephemeral process.

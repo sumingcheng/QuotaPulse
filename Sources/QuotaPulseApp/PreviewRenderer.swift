@@ -93,7 +93,7 @@ enum PreviewRenderer {
         hosting.appearance = appearance
 
         let fitting = hosting.fittingSize
-        let size = NSSize(width: 276, height: ceil(fitting.height))
+        let size = NSSize(width: 296, height: ceil(fitting.height))
         hosting.frame = NSRect(origin: .zero, size: size)
         hosting.layoutSubtreeIfNeeded()
 

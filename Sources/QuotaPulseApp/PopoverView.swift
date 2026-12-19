@@ -6,44 +6,47 @@ struct PopoverView: View {
     var onQuit: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var selectedRing: RingKind?
     @State private var showSettings = false
 
+    enum RingKind: Equatable {
+        case cpu, memory, agy, codex
+    }
+
     var body: some View {
-        VStack(spacing: 7) {
+        VStack(spacing: 8) {
             headerBar
+            ringsRow
 
-            // Compact dual hardware tiles (CPU + Memory)
-            HStack(spacing: 7) {
-                cpuTile
-                memoryTile
+            if let selected = selectedRing {
+                detailDrawer(for: selected)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
-
-            // Unified Apple Control Center style AI Quota glass card
-            unifiedQuotaCard
 
             if showSettings {
                 settingsCard
-                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(9)
-        .frame(width: 276)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(width: 296)
     }
 
-    // MARK: - Compact Header (Zero wasted vertical space)
+    // MARK: - Minimal Header
 
     private var headerBar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             Image(systemName: "waveform.path.ecg")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(.secondary)
 
             Text("QuotaPulse")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
                 .tracking(-0.2)
 
             Text("· \(PulseFormatting.formatAge(since: store.lastQuotaUpdate))")
-                .font(.system(size: 10, weight: .regular))
+                .font(.system(size: 9.5))
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
 
@@ -64,6 +67,7 @@ struct PopoverView: View {
             ) {
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                     showSettings.toggle()
+                    if showSettings { selectedRing = nil }
                 }
             }
 
@@ -74,281 +78,159 @@ struct PopoverView: View {
                 onQuit()
             }
         }
-        .padding(.horizontal, 2)
     }
 
-    // MARK: - Compact Hardware Tiles (74pt tall)
+    // MARK: - 4 Apple-Style Circular Rings
 
-    private var cpuTile: some View {
+    private var ringsRow: some View {
         let cpu = store.system.cpu
-        let tint = usageColor(percent: cpu.totalPercent, warnAt: 78, critAt: 92)
-
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .center, spacing: 4) {
-                Text("CPU")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("\(cpu.coreCount)C")
-                    .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.tertiary)
-            }
-
-            HStack(alignment: .bottom, spacing: 6) {
-                Text(String(format: "%.0f%%", cpu.totalPercent))
-                    .font(.system(size: 20, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(tint)
-                    .lineLimit(1)
-                    .fixedSize()
-
-                SmoothSparklineView(
-                    samples: store.cpuHistory,
-                    tint: tint == .primary ? .accentColor : tint
-                )
-                .frame(height: 18)
-            }
-
-            HStack(spacing: 0) {
-                Text(String(format: "U %.0f · S %.0f%%", cpu.userPercent, cpu.systemPercent))
-                    .lineLimit(1)
-                Spacer(minLength: 2)
-                Text(String(format: "L %.1f", cpu.loadAvg1m))
-                    .lineLimit(1)
-            }
-            .font(.system(size: 9, weight: .regular).monospacedDigit())
-            .foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(glassTileBackground)
-    }
-
-    private var memoryTile: some View {
         let mem = store.system.memory
-        let tint = memoryColor(mem)
 
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .center, spacing: 4) {
-                Circle()
-                    .fill(pressureColor(mem.pressure))
-                    .frame(width: 5.5, height: 5.5)
-                    .help("内存压力: \(mem.pressure.label)")
-                Text("内存")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(PulseFormatting.formatMemoryRatio(usedBytes: mem.usedBytes, totalBytes: mem.totalBytes))
-                    .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .fixedSize()
+        return HStack(spacing: 0) {
+            RingGaugeTile(
+                title: "CPU",
+                subtitle: "\(cpu.coreCount)核",
+                valueText: "\(Int(cpu.totalPercent.rounded()))%",
+                progress: cpu.totalPercent / 100.0,
+                tint: cpuRingColor(cpu.totalPercent),
+                isSelected: selectedRing == .cpu,
+                isLoading: false
+            ) {
+                toggleSelection(.cpu)
             }
 
-            HStack(alignment: .bottom, spacing: 6) {
-                Text(String(format: "%.0f%%", mem.usedPercent))
-                    .font(.system(size: 20, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(tint)
-                    .lineLimit(1)
-                    .fixedSize()
-
-                SmoothSparklineView(
-                    samples: store.memoryHistory,
-                    tint: tint == .primary ? .teal : tint
-                )
-                .frame(height: 18)
+            RingGaugeTile(
+                title: "内存",
+                subtitle: PulseFormatting.formatMemoryRatio(usedBytes: mem.usedBytes, totalBytes: mem.totalBytes),
+                valueText: "\(Int(mem.usedPercent.rounded()))%",
+                progress: mem.usedPercent / 100.0,
+                tint: memoryRingColor(mem),
+                isSelected: selectedRing == .memory,
+                isLoading: false
+            ) {
+                toggleSelection(.memory)
             }
 
-            HStack(spacing: 0) {
-                Text("App \(PulseFormatting.formatGB(mem.appBytes, compact: true))")
-                    .lineLimit(1)
-                Spacer(minLength: 2)
-                Text("压 \(PulseFormatting.formatGB(mem.compressedBytes, compact: true))")
-                    .lineLimit(1)
-            }
-            .font(.system(size: 9, weight: .regular).monospacedDigit())
-            .foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(glassTileBackground)
-    }
-
-    // MARK: - Unified AI Quota Glass Card
-
-    private var unifiedQuotaCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            providerSection(snapshot: store.agy, icon: "sparkles")
-
+            // Whisper-thin divider separating System (left) and AI Quotas (right)
             Rectangle()
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.07))
-                .frame(height: 0.5)
-                .padding(.vertical, 8)
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08))
+                .frame(width: 0.5, height: 38)
+                .padding(.bottom, 16)
+                .padding(.horizontal, 4)
 
-            providerSection(snapshot: store.codex, icon: "terminal")
+            RingGaugeTile(
+                title: "AGY",
+                subtitle: agySubtitle,
+                valueText: quotaValueText(store.agy),
+                progress: Double(store.agy.headlineRemainingPercent ?? 0) / 100.0,
+                tint: quotaRingColor(store.agy),
+                isSelected: selectedRing == .agy,
+                isLoading: store.agy.status == .loading
+            ) {
+                toggleSelection(.agy)
+            }
+
+            RingGaugeTile(
+                title: "Codex",
+                subtitle: codexSubtitle,
+                valueText: quotaValueText(store.codex),
+                progress: Double(store.codex.headlineRemainingPercent ?? 0) / 100.0,
+                tint: quotaRingColor(store.codex),
+                isSelected: selectedRing == .codex,
+                isLoading: store.codex.status == .loading
+            ) {
+                toggleSelection(.codex)
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private func toggleSelection(_ kind: RingKind) {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+            selectedRing = (selectedRing == kind) ? nil : kind
+            if selectedRing != nil { showSettings = false }
+        }
+    }
+
+    // MARK: - On-Demand Detail Capsule (Appears only when tapping a ring)
+
+    @ViewBuilder
+    private func detailDrawer(for kind: RingKind) -> some View {
+        Group {
+            switch kind {
+            case .cpu:
+                let c = store.system.cpu
+                HStack {
+                    Text(String(format: "用户 %.0f%% · 系统 %.0f%%", c.userPercent, c.systemPercent))
+                    Spacer()
+                    Text(String(format: "负载 %.2f / %.2f", c.loadAvg1m, c.loadAvg5m))
+                        .foregroundStyle(.tertiary)
+                }
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(.secondary)
+
+            case .memory:
+                let m = store.system.memory
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(pressureColor(m.pressure))
+                        .frame(width: 5.5, height: 5.5)
+                    Text("App \(PulseFormatting.formatGB(m.appBytes, compact: true)) · 联动 \(PulseFormatting.formatGB(m.wiredBytes, compact: true)) · 压缩 \(PulseFormatting.formatGB(m.compressedBytes, compact: true))")
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(.secondary)
+
+            case .agy:
+                quotaDetailContent(store.agy)
+
+            case .codex:
+                quotaDetailContent(store.codex)
+            }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(glassTileBackground)
+        .background(glassDrawerBackground)
     }
 
     @ViewBuilder
-    private func providerSection(snapshot: ProviderQuotaSnapshot, icon: String) -> some View {
-        let singleBucket = (snapshot.status == .ok && snapshot.buckets.count == 1) ? snapshot.buckets.first : nil
-
-        VStack(alignment: .leading, spacing: 6) {
-            // Provider title row
-            HStack(alignment: .center, spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                Text(snapshot.providerName)
-                    .font(.system(size: 11, weight: .semibold))
-                    .tracking(-0.15)
-
-                if let plan = snapshot.planBadge {
-                    Text(plan)
-                        .font(.system(size: 8, weight: .bold))
-                        .padding(.horizontal, 4.5)
-                        .padding(.vertical, 1)
-                        .background(
-                            Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.07))
-                        )
-                        .foregroundStyle(.secondary)
-                }
-
-                if let single = singleBucket {
-                    Text("· \(shortWindowLabel(single.label))")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                }
-
-                Spacer(minLength: 4)
-
-                if let single = singleBucket {
-                    if let reset = PulseFormatting.formatResetCountdown(to: single.resetAt) {
-                        Text(reset)
-                            .font(.system(size: 9.5).monospacedDigit())
-                            .foregroundStyle(.tertiary)
-                    }
-                    Text(String(format: "%.0f%%", single.remainingPercent))
-                        .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(quotaTextColor(remainingPercent: single.remainingPercent))
-                } else if let credits = snapshot.creditsNote {
-                    Text(credits)
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            // Content area
-            switch snapshot.status {
-            case .idle, .loading:
-                HStack(spacing: 5) {
-                    ProgressView()
-                        .controlSize(.mini)
-                    Text("读取 \(snapshot.shortCode) 额度…")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.vertical, 2)
-
-            case .unavailable(let message):
-                compactStatusRow(icon: "minus.circle", color: .secondary, text: message)
-
-            case .error(let message):
-                compactStatusRow(icon: "exclamationmark.triangle.fill", color: .orange, text: message)
-
-            case .ok:
-                if let single = singleBucket {
-                    AppleThinBar(
-                        percent: single.remainingPercent,
-                        tint: quotaBarColor(remainingPercent: single.remainingPercent)
-                    )
-                    .frame(height: 3.5)
-                } else {
-                    groupedBucketsView(snapshot.buckets)
-                }
-            }
-        }
-    }
-
-    /// Renders multi-bucket providers as compact 2-column Apple micro-meters grouped by model family.
-    @ViewBuilder
-    private func groupedBucketsView(_ buckets: [QuotaBucket]) -> some View {
-        let groups = orderedGroups(from: buckets)
-        let showGroupLabel = groups.count > 1
-
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(groups, id: \.name) { grp in
-                VStack(alignment: .leading, spacing: 3.5) {
-                    if showGroupLabel {
-                        Text(grp.name)
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(.tertiary)
-                    }
-
-                    HStack(spacing: 10) {
-                        ForEach(grp.buckets) { bucket in
-                            microBucketMeter(bucket)
+    private func quotaDetailContent(_ snapshot: ProviderQuotaSnapshot) -> some View {
+        switch snapshot.status {
+        case .ok:
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(snapshot.buckets) { b in
+                    HStack(spacing: 6) {
+                        Text(snapshot.buckets.count > 1 ? "\(b.group) · \(shortWindow(b.label))" : "\(snapshot.planBadge ?? snapshot.providerName) · \(shortWindow(b.label))")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        if let reset = PulseFormatting.formatResetCountdown(to: b.resetAt) {
+                            Text(reset)
+                                .font(.system(size: 9.5).monospacedDigit())
+                                .foregroundStyle(.tertiary)
                         }
+                        Text(String(format: "%.0f%%", b.remainingPercent))
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(quotaTextColor(b.remainingPercent))
+                            .frame(width: 32, alignment: .trailing)
                     }
                 }
             }
-        }
-    }
-
-    private func microBucketMeter(_ bucket: QuotaBucket) -> some View {
-        let pct = bucket.remainingPercent
-        let reset = PulseFormatting.formatResetCountdown(to: bucket.resetAt)
-
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(shortWindowLabel(bucket.label))
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                if let reset {
-                    Text(shortCountdown(reset))
-                        .font(.system(size: 9).monospacedDigit())
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 2)
-
-                Text(String(format: "%.0f%%", pct))
-                    .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(quotaTextColor(remainingPercent: pct))
-                    .lineLimit(1)
-            }
-
-            AppleThinBar(
-                percent: pct,
-                tint: quotaBarColor(remainingPercent: pct)
-            )
-            .frame(height: 3)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func compactStatusRow(icon: String, color: Color, text: String) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
+        case .idle, .loading:
+            Text("正在读取本地 \(snapshot.shortCode) 额度…")
                 .font(.system(size: 10))
-                .foregroundStyle(color)
-            Text(text)
+                .foregroundStyle(.tertiary)
+        case .unavailable(let msg), .error(let msg):
+            Text(msg)
                 .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .foregroundStyle(.orange)
         }
     }
 
-    // MARK: - Compact Collapsible Settings Drawer
+    // MARK: - Compact Settings Drawer
 
     private var settingsCard: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -373,7 +255,7 @@ struct PopoverView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .controlSize(.small)
-                .frame(width: 100)
+                .frame(width: 96)
             }
 
             settingRow("刷新") {
@@ -410,7 +292,7 @@ struct PopoverView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(glassTileBackground)
+        .background(glassDrawerBackground)
     }
 
     private func settingRow<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
@@ -423,48 +305,45 @@ struct PopoverView: View {
         }
     }
 
-    // MARK: - Apple Control Center Glass Surface
+    // MARK: - Subtitles & Colors
 
-    private var glassTileBackground: some View {
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        return shape
-            .fill(
-                colorScheme == .dark
-                    ? Color.white.opacity(0.065)
-                    : Color.white.opacity(0.68)
-            )
-            .overlay(
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: colorScheme == .dark
-                            ? [Color.white.opacity(0.16), Color.white.opacity(0.04)]
-                            : [Color.black.opacity(0.06), Color.black.opacity(0.10)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.6
-                )
-            )
-    }
-
-    // MARK: - Helpers
-
-    private struct BucketGroup {
-        let name: String
-        let buckets: [QuotaBucket]
-    }
-
-    private func orderedGroups(from buckets: [QuotaBucket]) -> [BucketGroup] {
-        var order: [String] = []
-        for b in buckets where !order.contains(b.group) {
-            order.append(b.group)
+    private var agySubtitle: String {
+        guard let tightest = store.agy.buckets.min(by: { $0.remainingPercent < $1.remainingPercent }) else {
+            return statusShortLabel(store.agy.status)
         }
-        return order.map { name in
-            BucketGroup(name: name, buckets: buckets.filter { $0.group == name })
+        if let reset = PulseFormatting.formatResetCountdown(to: tightest.resetAt) {
+            return compactCountdown(reset)
+        }
+        return shortWindow(tightest.label)
+    }
+
+    private var codexSubtitle: String {
+        guard let tightest = store.codex.buckets.min(by: { $0.remainingPercent < $1.remainingPercent }) else {
+            return statusShortLabel(store.codex.status)
+        }
+        if let reset = PulseFormatting.formatResetCountdown(to: tightest.resetAt) {
+            return compactCountdown(reset)
+        }
+        return store.codex.planBadge ?? shortWindow(tightest.label)
+    }
+
+    private func statusShortLabel(_ status: QuotaProviderStatus) -> String {
+        switch status {
+        case .idle, .loading: return "读取中"
+        case .unavailable: return "未就绪"
+        case .error: return "异常"
+        case .ok: return "正常"
         }
     }
 
-    private func shortWindowLabel(_ label: String) -> String {
+    private func quotaValueText(_ snapshot: ProviderQuotaSnapshot) -> String {
+        if let pct = snapshot.headlineRemainingPercent {
+            return "\(pct)%"
+        }
+        return snapshot.status == .loading ? "…" : "--"
+    }
+
+    private func shortWindow(_ label: String) -> String {
         switch label.lowercased() {
         case "weekly": return "周"
         case "daily": return "日"
@@ -472,27 +351,44 @@ struct PopoverView: View {
         }
     }
 
-    private func shortCountdown(_ raw: String) -> String {
-        // Keep compact inside 2-column meters: "21h 17m" -> "21h", "32m" -> "32m", "2d 11h" -> "2d 11h"
+    private func compactCountdown(_ raw: String) -> String {
         let parts = raw.split(separator: " ")
-        if parts.count == 2, parts[0].hasSuffix("h") {
+        if parts.count == 2 {
             return String(parts[0])
         }
         return raw
     }
 
-    private func usageColor(percent: Double, warnAt: Double, critAt: Double) -> Color {
-        if percent >= critAt { return Color(nsColor: .systemRed) }
-        if percent >= warnAt { return Color(nsColor: .systemOrange) }
-        return .primary
+    private func cpuRingColor(_ pct: Double) -> Color {
+        if pct >= 92 { return Color(nsColor: .systemRed) }
+        if pct >= 78 { return Color(nsColor: .systemOrange) }
+        return Color(nsColor: .systemBlue)
     }
 
-    private func memoryColor(_ mem: MemoryMetrics) -> Color {
+    private func memoryRingColor(_ mem: MemoryMetrics) -> Color {
         switch mem.pressure {
         case .critical: return Color(nsColor: .systemRed)
         case .warning: return Color(nsColor: .systemOrange)
-        case .normal: return usageColor(percent: mem.usedPercent, warnAt: 85, critAt: 94)
+        case .normal:
+            if mem.usedPercent >= 94 { return Color(nsColor: .systemRed) }
+            if mem.usedPercent >= 85 { return Color(nsColor: .systemOrange) }
+            return Color(nsColor: .systemCyan)
         }
+    }
+
+    private func quotaRingColor(_ snapshot: ProviderQuotaSnapshot) -> Color {
+        guard let pct = snapshot.headlineRemainingPercent else {
+            return Color.secondary.opacity(0.4)
+        }
+        if pct <= 10 { return Color(nsColor: .systemRed) }
+        if pct <= 25 { return Color(nsColor: .systemOrange) }
+        return Color(nsColor: .systemGreen)
+    }
+
+    private func quotaTextColor(_ pct: Double) -> Color {
+        if pct <= 10 { return Color(nsColor: .systemRed) }
+        if pct <= 25 { return Color(nsColor: .systemOrange) }
+        return .primary
     }
 
     private func pressureColor(_ pressure: MemoryPressureLevel) -> Color {
@@ -503,16 +399,110 @@ struct PopoverView: View {
         }
     }
 
-    private func quotaBarColor(remainingPercent: Double) -> Color {
-        if remainingPercent <= 10 { return Color(nsColor: .systemRed) }
-        if remainingPercent <= 25 { return Color(nsColor: .systemOrange) }
-        return Color(nsColor: .systemGreen)
+    private var glassDrawerBackground: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return shape
+            .fill(colorScheme == .dark ? Color.white.opacity(0.065) : Color.white.opacity(0.68))
+            .overlay(
+                shape.strokeBorder(
+                    colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.07),
+                    lineWidth: 0.6
+                )
+            )
+    }
+}
+
+// MARK: - Apple Activity / Battery Ring Tile
+
+private struct RingGaugeTile: View {
+    let title: String
+    let subtitle: String
+    let valueText: String
+    let progress: Double
+    let tint: Color
+    let isSelected: Bool
+    let isLoading: Bool
+    let onTap: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovering = false
+
+    private let ringSize: CGFloat = 48
+    private let lineWidth: CGFloat = 4.6
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(spacing: 5) {
+                ZStack {
+                    // Subtle hover/selected backdrop circle
+                    Circle()
+                        .fill(
+                            isSelected
+                                ? tint.opacity(0.12)
+                                : (isHovering ? Color.primary.opacity(0.05) : Color.clear)
+                        )
+                        .frame(width: ringSize + 6, height: ringSize + 6)
+
+                    // Track ring
+                    Circle()
+                        .stroke(
+                            Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.08),
+                            lineWidth: lineWidth
+                        )
+                        .frame(width: ringSize, height: ringSize)
+
+                    // Progress arc (starts at 12 o'clock, rounded Apple caps)
+                    Circle()
+                        .trim(from: 0, to: clampedProgress)
+                        .stroke(
+                            AngularGradient(
+                                gradient: Gradient(colors: [tint.opacity(0.72), tint]),
+                                center: .center,
+                                startAngle: .degrees(0),
+                                endAngle: .degrees(max(20, 360 * clampedProgress))
+                            ),
+                            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: ringSize, height: ringSize)
+                        .animation(.easeOut(duration: 0.4), value: clampedProgress)
+
+                    // Center percentage
+                    if isLoading {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else {
+                        Text(valueText)
+                            .font(.system(size: 12.5, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
+                }
+
+                VStack(spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .lineLimit(1)
+
+                    Text(subtitle)
+                        .font(.system(size: 8.5, weight: .regular).monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovering = hovering
+        }
     }
 
-    private func quotaTextColor(remainingPercent: Double) -> Color {
-        if remainingPercent <= 10 { return Color(nsColor: .systemRed) }
-        if remainingPercent <= 25 { return Color(nsColor: .systemOrange) }
-        return .primary
+    private var clampedProgress: CGFloat {
+        CGFloat(min(1.0, max(0.0, progress)))
     }
 }
 
@@ -530,7 +520,7 @@ private struct HeaderIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(isActive ? Color.accentColor : (isHovering ? .primary : .secondary))
                 .rotationEffect(.degrees(isSpinning ? 360 : 0))
                 .animation(
@@ -539,7 +529,7 @@ private struct HeaderIconButton: View {
                         : .default,
                     value: isSpinning
                 )
-                .frame(width: 20, height: 20)
+                .frame(width: 19, height: 19)
                 .background(
                     Circle()
                         .fill(
@@ -554,109 +544,5 @@ private struct HeaderIconButton: View {
             isHovering = hovering
         }
         .help(helpText)
-    }
-}
-
-// MARK: - Refined 3pt Apple Progress Bar
-
-private struct AppleThinBar: View {
-    let percent: Double
-    let tint: Color
-
-    var body: some View {
-        GeometryReader { geo in
-            let ratio = max(0, min(1, percent / 100.0))
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.primary.opacity(0.09))
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [tint.opacity(0.75), tint],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: ratio > 0 ? max(3, geo.size.width * CGFloat(ratio)) : 0)
-            }
-        }
-    }
-}
-
-// MARK: - Smooth Bezier Sparkline
-
-struct SmoothSparklineView: View {
-    let samples: [Double]
-    let tint: Color
-
-    var body: some View {
-        GeometryReader { geo in
-            let points = normalizedPoints(in: geo.size)
-            ZStack {
-                if points.count >= 2 {
-                    let linePath = smoothPath(through: points)
-
-                    Path { fill in
-                        fill.addPath(linePath)
-                        fill.addLine(to: CGPoint(x: points.last!.x, y: geo.size.height))
-                        fill.addLine(to: CGPoint(x: points.first!.x, y: geo.size.height))
-                        fill.closeSubpath()
-                    }
-                    .fill(
-                        LinearGradient(
-                            colors: [tint.opacity(0.22), tint.opacity(0.0)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-
-                    linePath
-                        .stroke(
-                            tint.opacity(0.85),
-                            style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
-                        )
-                } else {
-                    Path { p in
-                        p.move(to: CGPoint(x: 0, y: geo.size.height - 1))
-                        p.addLine(to: CGPoint(x: geo.size.width, y: geo.size.height - 1))
-                    }
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-                }
-            }
-        }
-    }
-
-    private func normalizedPoints(in size: CGSize) -> [CGPoint] {
-        guard samples.count >= 2, size.width > 0, size.height > 0 else { return [] }
-        let step = size.width / CGFloat(samples.count - 1)
-        let padY: CGFloat = 2
-        let usableH = max(1, size.height - padY * 2)
-        return samples.enumerated().map { idx, val in
-            let clamped = min(100.0, max(0.0, val)) / 100.0
-            return CGPoint(
-                x: CGFloat(idx) * step,
-                y: padY + usableH * (1.0 - CGFloat(clamped))
-            )
-        }
-    }
-
-    private func smoothPath(through pts: [CGPoint]) -> Path {
-        var path = Path()
-        guard let first = pts.first else { return path }
-        path.move(to: first)
-        guard pts.count > 2 else {
-            if let last = pts.last { path.addLine(to: last) }
-            return path
-        }
-        for i in 1..<pts.count {
-            let prev = pts[i - 1]
-            let curr = pts[i]
-            let mid = CGPoint(x: (prev.x + curr.x) * 0.5, y: (prev.y + curr.y) * 0.5)
-            path.addQuadCurve(to: mid, control: prev)
-        }
-        if let last = pts.last {
-            path.addLine(to: last)
-        }
-        return path
     }
 }

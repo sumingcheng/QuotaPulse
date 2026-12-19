@@ -106,11 +106,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let created = NSPopover()
             created.behavior = .transient
             created.animates = true
-            created.contentViewController = NSHostingController(
+            let hosting = NSHostingController(
                 rootView: PopoverView(store: store, onQuit: {
                     NSApp.terminate(nil)
                 })
             )
+            hosting.sizingOptions = [.preferredContentSize]
+            created.contentViewController = hosting
             self.popover = created
             pop = created
         }
