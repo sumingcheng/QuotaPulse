@@ -156,9 +156,9 @@ Codex status: ok plan: PRO
 
 ## Usage & Shortcuts
 
-- **Left-click menu bar item**: Open the live telemetry & quota detail popover (auto-refreshes quotas if older than 45s).
-- **Right-click (or Ctrl-click) menu bar item**: Instant context menu (Refresh Now, Toggle Standard/Compact style, Toggle `%`/`GB` memory unit, Launch at Login, Quit).
-- **Gear icon in popover**: Adjust menu bar style, memory unit, quota polling interval (`1m`/`3m`/`5m`/`10m`), and Launch at Login.
+- **Left-click menu bar icon**: Open the 4-ring glass popover and automatically refresh CPU, Memory, `agy`, and `codex` quotas silently (with a 5s debounce). Tap any ring to inspect its detailed breakdown.
+- **Right-click (or Ctrl-click) menu bar icon**: Instant context menu (Switch menu bar style, Toggle `%`/`GB`, Launch at Login, Quit).
+- **Sliders icon in popover**: Adjust menu bar style, memory unit, background polling interval (`1m`/`3m`/`5m`/`10m`), and Launch at Login.
 
 ---
 

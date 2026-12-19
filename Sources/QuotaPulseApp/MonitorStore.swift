@@ -17,6 +17,7 @@ final class MonitorStore: ObservableObject {
     @Published var menuBarStyle: MenuBarStyle {
         didSet {
             UserDefaults.standard.set(menuBarStyle.rawValue, forKey: Keys.menuBarStyle)
+            rescheduleSystemTimer()
             notifyStatusBar()
         }
     }
@@ -50,6 +51,7 @@ final class MonitorStore: ObservableObject {
 
     private var systemTimer: DispatchSourceTimer?
     private var quotaTimer: DispatchSourceTimer?
+    private var isPopoverOpen: Bool = false
     private let samplerQueue = DispatchQueue(label: "io.github.sumingcheng.quotapulse.sampler", qos: .utility)
 
     init() {
@@ -79,25 +81,20 @@ final class MonitorStore: ObservableObject {
     }
 
     func start() {
-        // Take an initial system snapshot right away
         sampleSystemAsync()
-        // Fetch quotas right away
         refreshQuotasNow()
-
-        // 2-second coalesced Mach sampling timer (microsecond cost, zero subprocesses)
-        let sysTimer = DispatchSource.makeTimerSource(queue: samplerQueue)
-        sysTimer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2), leeway: .milliseconds(500))
-        sysTimer.setEventHandler { [weak self] in
-            guard let self else { return }
-            let snapshot = self.systemMonitor.sample()
-            Task { @MainActor [weak self] in
-                self?.applySystemSnapshot(snapshot)
-            }
-        }
-        sysTimer.resume()
-        self.systemTimer = sysTimer
-
+        rescheduleSystemTimer()
         rescheduleQuotaTimer()
+    }
+
+    func setPopoverOpen(_ open: Bool) {
+        isPopoverOpen = open
+        rescheduleSystemTimer()
+        if open {
+            sampleSystemAsync()
+            // Silently refresh quotas every time the user opens the popover (5s debounce prevents double-click spam)
+            refreshQuotasIfStale(maxAge: 5)
+        }
     }
 
     func stop() {
@@ -213,6 +210,28 @@ final class MonitorStore: ObservableObject {
         }
 
         notifyStatusBar()
+    }
+
+    private func rescheduleSystemTimer() {
+        systemTimer?.cancel()
+
+        // High-frequency 2s sampling only when popover is visible or numbers are rendered in the menu bar.
+        // When icon-only and closed, drop to 15s ultra-low-power background sampling for alert-dot detection.
+        let needsLiveRate = isPopoverOpen || (menuBarStyle != .icon)
+        let intervalSeconds = needsLiveRate ? 2 : 15
+        let leeway: DispatchTimeInterval = needsLiveRate ? .milliseconds(500) : .seconds(3)
+
+        let timer = DispatchSource.makeTimerSource(queue: samplerQueue)
+        timer.schedule(deadline: .now() + .seconds(intervalSeconds), repeating: .seconds(intervalSeconds), leeway: leeway)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let snapshot = self.systemMonitor.sample()
+            Task { @MainActor [weak self] in
+                self?.applySystemSnapshot(snapshot)
+            }
+        }
+        timer.resume()
+        self.systemTimer = timer
     }
 
     private func rescheduleQuotaTimer() {

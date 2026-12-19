@@ -45,20 +45,12 @@ struct PopoverView: View {
                 .font(.system(size: 11.5, weight: .semibold))
                 .tracking(-0.2)
 
-            Text("· \(PulseFormatting.formatAge(since: store.lastQuotaUpdate))")
+            Text(store.isRefreshingQuotas ? "· 更新中" : "· \(PulseFormatting.formatAge(since: store.lastQuotaUpdate))")
                 .font(.system(size: 9.5))
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
 
             Spacer(minLength: 4)
-
-            HeaderIconButton(
-                systemName: "arrow.clockwise",
-                helpText: "刷新额度",
-                isSpinning: store.isRefreshingQuotas
-            ) {
-                store.refreshQuotasNow()
-            }
 
             HeaderIconButton(
                 systemName: "slider.horizontal.3",
@@ -93,8 +85,7 @@ struct PopoverView: View {
                 valueText: "\(Int(cpu.totalPercent.rounded()))%",
                 progress: cpu.totalPercent / 100.0,
                 tint: cpuRingColor(cpu.totalPercent),
-                isSelected: selectedRing == .cpu,
-                isLoading: false
+                isSelected: selectedRing == .cpu
             ) {
                 toggleSelection(.cpu)
             }
@@ -105,8 +96,7 @@ struct PopoverView: View {
                 valueText: "\(Int(mem.usedPercent.rounded()))%",
                 progress: mem.usedPercent / 100.0,
                 tint: memoryRingColor(mem),
-                isSelected: selectedRing == .memory,
-                isLoading: false
+                isSelected: selectedRing == .memory
             ) {
                 toggleSelection(.memory)
             }
@@ -124,8 +114,7 @@ struct PopoverView: View {
                 valueText: quotaValueText(store.agy),
                 progress: Double(store.agy.headlineRemainingPercent ?? 0) / 100.0,
                 tint: quotaRingColor(store.agy),
-                isSelected: selectedRing == .agy,
-                isLoading: store.agy.status == .loading
+                isSelected: selectedRing == .agy
             ) {
                 toggleSelection(.agy)
             }
@@ -136,8 +125,7 @@ struct PopoverView: View {
                 valueText: quotaValueText(store.codex),
                 progress: Double(store.codex.headlineRemainingPercent ?? 0) / 100.0,
                 tint: quotaRingColor(store.codex),
-                isSelected: selectedRing == .codex,
-                isLoading: store.codex.status == .loading
+                isSelected: selectedRing == .codex
             ) {
                 toggleSelection(.codex)
             }
@@ -421,7 +409,6 @@ private struct RingGaugeTile: View {
     let progress: Double
     let tint: Color
     let isSelected: Bool
-    let isLoading: Bool
     let onTap: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -467,16 +454,11 @@ private struct RingGaugeTile: View {
                         .frame(width: ringSize, height: ringSize)
                         .animation(.easeOut(duration: 0.4), value: clampedProgress)
 
-                    // Center percentage
-                    if isLoading {
-                        ProgressView()
-                            .controlSize(.mini)
-                    } else {
-                        Text(valueText)
-                            .font(.system(size: 12.5, weight: .semibold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                    }
+                    // Center percentage (static text, zero spinner animation)
+                    Text(valueText)
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
                 }
 
                 VStack(spacing: 1) {
@@ -512,7 +494,6 @@ private struct HeaderIconButton: View {
     let systemName: String
     let helpText: String
     var isActive: Bool = false
-    var isSpinning: Bool = false
     let action: () -> Void
 
     @State private var isHovering = false
@@ -522,13 +503,6 @@ private struct HeaderIconButton: View {
             Image(systemName: systemName)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(isActive ? Color.accentColor : (isHovering ? .primary : .secondary))
-                .rotationEffect(.degrees(isSpinning ? 360 : 0))
-                .animation(
-                    isSpinning
-                        ? .linear(duration: 0.9).repeatForever(autoreverses: false)
-                        : .default,
-                    value: isSpinning
-                )
                 .frame(width: 19, height: 19)
                 .background(
                     Circle()

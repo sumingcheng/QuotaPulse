@@ -3,7 +3,7 @@ import QuotaPulseCore
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
     private var store: MonitorStore?
@@ -106,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let created = NSPopover()
             created.behavior = .transient
             created.animates = true
+            created.delegate = self
             let hosting = NSHostingController(
                 rootView: PopoverView(store: store, onQuit: {
                     NSApp.terminate(nil)
@@ -117,10 +118,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pop = created
         }
 
-        store.refreshQuotasIfStale(maxAge: 45)
+        store.setPopoverOpen(true)
         pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         NSApp.activate(ignoringOtherApps: true)
         pop.contentViewController?.view.window?.makeKey()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        store?.setPopoverOpen(false)
     }
 
     private func showContextMenu(anchor button: NSStatusBarButton) {
@@ -128,12 +133,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let store else { return }
 
         let menu = NSMenu()
-
-        let refreshItem = NSMenuItem(title: "立即刷新额度", action: #selector(menuRefreshQuotas), keyEquivalent: "r")
-        refreshItem.target = self
-        menu.addItem(refreshItem)
-
-        menu.addItem(.separator())
 
         let styleSubmenu = NSMenu()
         for style in MenuBarStyle.allCases {
@@ -166,10 +165,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem?.menu = menu
         button.performClick(nil)
         statusItem?.menu = nil
-    }
-
-    @objc private func menuRefreshQuotas() {
-        store?.refreshQuotasNow()
     }
 
     @objc private func menuSelectStyle(_ sender: NSMenuItem) {
