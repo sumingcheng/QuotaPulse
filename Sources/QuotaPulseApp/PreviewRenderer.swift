@@ -3,8 +3,8 @@ import Foundation
 import QuotaPulseCore
 import SwiftUI
 
-/// Renders pixel-accurate 2x Retina screenshots of the real AppKit StatusBarRenderer
-/// and SwiftUI PopoverView using live local telemetry. Used for visual QA & README assets.
+/// Renders pixel-accurate 2x Retina previews of the real AppKit StatusBarRenderer
+/// and SwiftUI PopoverView using live local telemetry (both Dark and Light macOS themes).
 @MainActor
 enum PreviewRenderer {
     static func renderLiveShowcase(to outputDir: URL) async throws {
@@ -16,7 +16,6 @@ enum PreviewRenderer {
         var memSamples: [Double] = []
         var latestSys = monitor.sample()
 
-        // Collect a few real live samples for the sparkline
         for _ in 0..<8 {
             try? await Task.sleep(for: .milliseconds(120))
             latestSys = monitor.sample()
@@ -28,7 +27,6 @@ enum PreviewRenderer {
         async let codexFetch = CodexQuotaProvider().fetch()
         let (agy, codex) = await (agyFetch, codexFetch)
 
-        // Pad history smoothly to 20 points anchored around the real live baseline for clean sparkline preview
         let cpuHistory = buildSparkline(realSamples: cpuSamples, targetCount: 20)
         let memHistory = buildSparkline(realSamples: memSamples, targetCount: 20)
 
@@ -43,17 +41,29 @@ enum PreviewRenderer {
             memoryHistory: memHistory
         )
 
-        let popoverBitmap = renderPopover(store: store, appearance: NSAppearance(named: .darkAqua)!)
-        let showcaseData = composeShowcasePNG(
-            popoverBitmap: popoverBitmap,
+        let darkPopover = renderPopover(store: store, appearance: NSAppearance(named: .darkAqua)!)
+        let darkData = composeShowcasePNG(
+            popoverBitmap: darkPopover,
             system: latestSys,
             agy: agy,
-            codex: codex
+            codex: codex,
+            isDark: true
         )
+        let darkPath = outputDir.appendingPathComponent("preview.png")
+        try darkData.write(to: darkPath)
+        print("Rendered live dark preview: \(darkPath.path) (popover size: \(Int(darkPopover.size.width))x\(Int(darkPopover.size.height))pt)")
 
-        let outPath = outputDir.appendingPathComponent("preview.png")
-        try showcaseData.write(to: outPath)
-        print("Rendered live preview: \(outPath.path)")
+        let lightPopover = renderPopover(store: store, appearance: NSAppearance(named: .aqua)!)
+        let lightData = composeShowcasePNG(
+            popoverBitmap: lightPopover,
+            system: latestSys,
+            agy: agy,
+            codex: codex,
+            isDark: false
+        )
+        let lightPath = outputDir.appendingPathComponent("preview_light.png")
+        try lightData.write(to: lightPath)
+        print("Rendered live light preview: \(lightPath.path)")
     }
 
     private static func buildSparkline(realSamples: [Double], targetCount: Int) -> [Double] {
@@ -64,24 +74,29 @@ enum PreviewRenderer {
         let first = realSamples[0]
         let padCount = targetCount - realSamples.count
         let prefix = (0..<padCount).map { i -> Double in
-            let wave = sin(Double(i) * 0.7) * 1.8
+            let wave = sin(Double(i) * 0.65) * 2.2
             return min(100, max(0, first + wave))
         }
         return prefix + realSamples
     }
 
     private static func renderPopover(store: MonitorStore, appearance: NSAppearance) -> NSBitmapImageRep {
+        let isDark = (appearance.name == .darkAqua)
+        let canvasFill = isDark
+            ? Color(nsColor: NSColor(calibratedRed: 0.13, green: 0.14, blue: 0.17, alpha: 1.0))
+            : Color(nsColor: NSColor(calibratedRed: 0.94, green: 0.95, blue: 0.97, alpha: 1.0))
+
         let root = PopoverView(store: store, onQuit: {})
-            .environment(\.colorScheme, appearance.name == .darkAqua ? .dark : .light)
+            .background(canvasFill)
+            .environment(\.colorScheme, isDark ? .dark : .light)
         let hosting = NSHostingView(rootView: root)
         hosting.appearance = appearance
 
         let fitting = hosting.fittingSize
-        let size = NSSize(width: 344, height: max(360, fitting.height))
+        let size = NSSize(width: 276, height: ceil(fitting.height))
         hosting.frame = NSRect(origin: .zero, size: size)
         hosting.layoutSubtreeIfNeeded()
 
-        // Create an offscreen window so SwiftUI lays out & renders with full Retina fidelity
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless],
@@ -89,19 +104,19 @@ enum PreviewRenderer {
             defer: false
         )
         window.appearance = appearance
-        window.backgroundColor = .clear
-        window.isOpaque = false
+        window.backgroundColor = isDark
+            ? NSColor(calibratedRed: 0.13, green: 0.14, blue: 0.17, alpha: 1.0)
+            : NSColor(calibratedRed: 0.94, green: 0.95, blue: 0.97, alpha: 1.0)
+        window.isOpaque = true
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
         hosting.displayIfNeeded()
 
         let scale: CGFloat = 2.0
-        let pxW = Int(size.width * scale)
-        let pxH = Int(size.height * scale)
         let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
-            pixelsWide: pxW,
-            pixelsHigh: pxH,
+            pixelsWide: Int(size.width * scale),
+            pixelsHigh: Int(size.height * scale),
             bitsPerSample: 8,
             samplesPerPixel: 4,
             hasAlpha: true,
@@ -119,13 +134,14 @@ enum PreviewRenderer {
         popoverBitmap: NSBitmapImageRep,
         system: SystemSnapshot,
         agy: ProviderQuotaSnapshot,
-        codex: ProviderQuotaSnapshot
+        codex: ProviderQuotaSnapshot,
+        isDark: Bool
     ) -> Data {
         let popSize = popoverBitmap.size
-        let canvasW: CGFloat = 520
-        let barH: CGFloat = 32
-        let gapTop: CGFloat = 14
-        let padBottom: CGFloat = 28
+        let canvasW: CGFloat = 440
+        let barH: CGFloat = 30
+        let gapTop: CGFloat = 12
+        let padBottom: CGFloat = 24
         let canvasH = barH + gapTop + popSize.height + padBottom
         let scale: CGFloat = 2.0
 
@@ -143,22 +159,27 @@ enum PreviewRenderer {
         )!
         rep.size = NSSize(width: canvasW, height: canvasH)
 
-        let darkAppearance = NSAppearance(named: .darkAqua)!
+        let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)!
         NSGraphicsContext.saveGraphicsState()
         guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else {
             return Data()
         }
         NSGraphicsContext.current = ctx
 
-        darkAppearance.performAsCurrentDrawingAppearance {
+        appearance.performAsCurrentDrawingAppearance {
             let cg = ctx.cgContext
-
-            // Sleek macOS dark wallpaper backdrop
             let cs = CGColorSpaceCreateDeviceRGB()
-            let bgColors = [
-                CGColor(red: 0.09, green: 0.12, blue: 0.20, alpha: 1.0),
-                CGColor(red: 0.05, green: 0.07, blue: 0.12, alpha: 1.0)
-            ] as CFArray
+
+            // Refined Apple Sequoia-inspired wallpaper backdrop
+            let bgColors: CFArray = isDark
+                ? [
+                    CGColor(red: 0.08, green: 0.11, blue: 0.18, alpha: 1.0),
+                    CGColor(red: 0.05, green: 0.06, blue: 0.11, alpha: 1.0)
+                ] as CFArray
+                : [
+                    CGColor(red: 0.86, green: 0.90, blue: 0.96, alpha: 1.0),
+                    CGColor(red: 0.78, green: 0.84, blue: 0.92, alpha: 1.0)
+                ] as CFArray
             if let grad = CGGradient(colorsSpace: cs, colors: bgColors, locations: [0.0, 1.0]) {
                 cg.drawLinearGradient(
                     grad,
@@ -168,97 +189,148 @@ enum PreviewRenderer {
                 )
             }
 
-            // Subtle ambient teal glow
-            let glowColors = [
-                CGColor(red: 0.12, green: 0.56, blue: 0.64, alpha: 0.22),
-                CGColor(red: 0.12, green: 0.56, blue: 0.64, alpha: 0.0)
-            ] as CFArray
+            // Soft ambient depth glow behind popover
+            let glowColors: CFArray = isDark
+                ? [
+                    CGColor(red: 0.18, green: 0.44, blue: 0.68, alpha: 0.28),
+                    CGColor(red: 0.18, green: 0.44, blue: 0.68, alpha: 0.0)
+                ] as CFArray
+                : [
+                    CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.55),
+                    CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.0)
+                ] as CFArray
             if let glow = CGGradient(colorsSpace: cs, colors: glowColors, locations: [0.0, 1.0]) {
                 cg.drawRadialGradient(
                     glow,
-                    startCenter: CGPoint(x: canvasW * 0.5, y: canvasH * 0.72),
+                    startCenter: CGPoint(x: canvasW * 0.5, y: canvasH * 0.62),
                     startRadius: 10,
-                    endCenter: CGPoint(x: canvasW * 0.5, y: canvasH * 0.60),
-                    endRadius: 280,
+                    endCenter: CGPoint(x: canvasW * 0.5, y: canvasH * 0.55),
+                    endRadius: 240,
                     options: []
                 )
             }
 
-            // macOS top menu bar strip
+            // Frosted macOS top menu bar strip
             let barRect = NSRect(x: 0, y: canvasH - barH, width: canvasW, height: barH)
-            NSColor(calibratedWhite: 0.10, alpha: 0.88).setFill()
+            let barFill = isDark
+                ? NSColor(calibratedWhite: 0.09, alpha: 0.82)
+                : NSColor(calibratedWhite: 0.97, alpha: 0.82)
+            barFill.setFill()
             barRect.fill()
-            NSColor(calibratedWhite: 1.0, alpha: 0.12).setFill()
-            NSRect(x: 0, y: canvasH - barH, width: canvasW, height: 0.75).fill()
 
-            // Render actual QuotaPulse stacked status item in the menu bar
+            let barHairline = isDark
+                ? NSColor(calibratedWhite: 1.0, alpha: 0.10)
+                : NSColor(calibratedWhite: 0.0, alpha: 0.08)
+            barHairline.setFill()
+            NSRect(x: 0, y: canvasH - barH, width: canvasW, height: 0.5).fill()
+
+            // Actual QuotaPulse dual-row status item
             let stackedImg = StatusBarRenderer.renderStackedImage(
                 system: system,
                 agy: agy,
                 codex: codex,
                 memoryUnit: .percent
             )
-            let pillPadX: CGFloat = 7
+            let pillPadX: CGFloat = 6
             let pillW = stackedImg.size.width + pillPadX * 2
-            let pillH: CGFloat = 24
+            let pillH: CGFloat = 23
             let pillX = (canvasW - pillW) / 2.0
             let pillY = canvasH - barH + (barH - pillH) / 2.0
 
-            let pillPath = NSBezierPath(roundedRect: NSRect(x: pillX, y: pillY, width: pillW, height: pillH), xRadius: 5, yRadius: 5)
-            NSColor(calibratedWhite: 1.0, alpha: 0.14).setFill()
+            let pillPath = NSBezierPath(
+                roundedRect: NSRect(x: pillX, y: pillY, width: pillW, height: pillH),
+                xRadius: 5,
+                yRadius: 5
+            )
+            (isDark ? NSColor.white.withAlphaComponent(0.13) : NSColor.black.withAlphaComponent(0.08)).setFill()
             pillPath.fill()
 
-            let imgRect = NSRect(
+            stackedImg.draw(in: NSRect(
                 x: pillX + pillPadX,
                 y: canvasH - barH + (barH - stackedImg.size.height) / 2.0,
                 width: stackedImg.size.width,
                 height: stackedImg.size.height
-            )
-            stackedImg.draw(in: imgRect)
+            ))
 
-            // Faux clock on the right side of the menu bar for realism
+            // Native right-aligned clock
             let clockAttr = NSAttributedString(
-                string: "23:00",
+                string: "23:18",
                 attributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium),
-                    .foregroundColor: NSColor.white.withAlphaComponent(0.88)
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+                    .foregroundColor: isDark
+                        ? NSColor.white.withAlphaComponent(0.86)
+                        : NSColor.black.withAlphaComponent(0.82)
                 ]
             )
             let clockSize = clockAttr.size()
-            clockAttr.draw(at: NSPoint(x: canvasW - clockSize.width - 16, y: canvasH - barH + (barH - clockSize.height) / 2.0))
+            clockAttr.draw(at: NSPoint(
+                x: canvasW - clockSize.width - 14,
+                y: canvasH - barH + (barH - clockSize.height) / 2.0
+            ))
 
-            // Popover container with drop shadow & rounded macOS corner radius
+            // Frosted macOS Popover Container (true Apple Control Center glass look)
             let popX = (canvasW - popSize.width) / 2.0
             let popY = padBottom
             let popRect = NSRect(x: popX, y: popY, width: popSize.width, height: popSize.height)
-            let popPath = NSBezierPath(roundedRect: popRect, xRadius: 12, yRadius: 12)
+            let popPath = NSBezierPath(roundedRect: popRect, xRadius: 14, yRadius: 14)
 
+            let popBaseColor = isDark
+                ? NSColor(calibratedRed: 0.13, green: 0.14, blue: 0.17, alpha: 0.90)
+                : NSColor(calibratedRed: 0.95, green: 0.96, blue: 0.98, alpha: 0.90)
+
+            // Ambient soft elevation shadow
             cg.saveGState()
-            cg.setShadow(offset: CGSize(width: 0, height: -10), blur: 28, color: CGColor(gray: 0, alpha: 0.55))
-            NSColor(calibratedRed: 0.14, green: 0.15, blue: 0.18, alpha: 0.96).setFill()
+            cg.setShadow(
+                offset: CGSize(width: 0, height: -10),
+                blur: 28,
+                color: CGColor(gray: 0, alpha: isDark ? 0.52 : 0.20)
+            )
+            popBaseColor.setFill()
             popPath.fill()
             cg.restoreGState()
 
-            // Caret triangle pointing to the menu bar item
+            // Subtle popover arrow caret
             let caret = NSBezierPath()
             let midX = canvasW / 2.0
             let topY = popRect.maxY
-            caret.move(to: NSPoint(x: midX - 9, y: topY))
-            caret.line(to: NSPoint(x: midX, y: topY + 8))
-            caret.line(to: NSPoint(x: midX + 9, y: topY))
+            caret.move(to: NSPoint(x: midX - 8, y: topY - 0.5))
+            caret.line(to: NSPoint(x: midX, y: topY + 7))
+            caret.line(to: NSPoint(x: midX + 8, y: topY - 0.5))
             caret.close()
-            NSColor(calibratedRed: 0.14, green: 0.15, blue: 0.18, alpha: 0.96).setFill()
+            popBaseColor.setFill()
             caret.fill()
 
-            // Clip & draw the real SwiftUI popover bitmap
+            // Subtle inner glass gradient sheen inside popover
             cg.saveGState()
             popPath.addClip()
+            let sheenColors: CFArray = isDark
+                ? [
+                    CGColor(red: 1, green: 1, blue: 1, alpha: 0.05),
+                    CGColor(red: 1, green: 1, blue: 1, alpha: 0.0)
+                ] as CFArray
+                : [
+                    CGColor(red: 1, green: 1, blue: 1, alpha: 0.35),
+                    CGColor(red: 1, green: 1, blue: 1, alpha: 0.0)
+                ] as CFArray
+            if let sheen = CGGradient(colorsSpace: cs, colors: sheenColors, locations: [0.0, 1.0]) {
+                cg.drawLinearGradient(
+                    sheen,
+                    start: CGPoint(x: popRect.midX, y: popRect.maxY),
+                    end: CGPoint(x: popRect.midX, y: popRect.minY),
+                    options: []
+                )
+            }
+
+            // Real SwiftUI popover view bitmap
             popoverBitmap.draw(in: popRect)
             cg.restoreGState()
 
-            // Crisp popover border
-            NSColor(calibratedWhite: 1.0, alpha: 0.14).setStroke()
-            popPath.lineWidth = 0.8
+            // Apple 0.75pt luminous glass rim border
+            let rimColor = isDark
+                ? NSColor.white.withAlphaComponent(0.16)
+                : NSColor.black.withAlphaComponent(0.10)
+            rimColor.setStroke()
+            popPath.lineWidth = 0.75
             popPath.stroke()
         }
 

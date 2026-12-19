@@ -9,7 +9,7 @@ enum StatusBarRenderer {
     private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 12.0, weight: .medium)
     private static let sepFont = NSFont.systemFont(ofSize: 10.5, weight: .regular)
 
-    private static let stackedTagFont = NSFont.systemFont(ofSize: 7.5, weight: .bold)
+    private static let stackedTagFont = NSFont.systemFont(ofSize: 7.0, weight: .bold)
     private static let stackedValueFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
 
     static func apply(
@@ -71,10 +71,10 @@ enum StatusBarRenderer {
         let cdxText = cdxPct.map { "\($0)%" } ?? (codex.status == .loading ? "…" : "--")
         let cdxColor = quotaValueColor(remainingPercent: cdxPct, status: codex.status)
 
-        let leftColWidth: CGFloat = (memoryUnit == .gigabytes) ? 56 : 48
-        let rightColWidth: CGFloat = 48
-        let dividerGap: CGFloat = 9
-        let padX: CGFloat = 3
+        let leftColWidth: CGFloat = (memoryUnit == .gigabytes) ? 51 : 43
+        let rightColWidth: CGFloat = 43
+        let dividerGap: CGFloat = 8
+        let padX: CGFloat = 2
         let totalWidth = padX * 2 + leftColWidth + dividerGap + rightColWidth
         let totalHeight: CGFloat = 22
 

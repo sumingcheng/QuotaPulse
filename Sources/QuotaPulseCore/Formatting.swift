@@ -10,6 +10,19 @@ public enum PulseFormatting {
         return String(format: "%.1f GB", gb)
     }
 
+    /// Compact "used/totalG" ratio for tight tiles (e.g. "12.5/16G"), omitting ".0" on whole totals.
+    public static func formatMemoryRatio(usedBytes: UInt64, totalBytes: UInt64) -> String {
+        let usedGB = Double(usedBytes) / 1_073_741_824.0
+        let totalGB = Double(totalBytes) / 1_073_741_824.0
+        let totalStr: String
+        if abs(totalGB - totalGB.rounded()) < 0.05 {
+            totalStr = "\(Int(totalGB.rounded()))G"
+        } else {
+            totalStr = String(format: "%.1fG", totalGB)
+        }
+        return String(format: "%.1f/%@", usedGB, totalStr)
+    }
+
     /// Formats a future reset timestamp as a concise relative countdown (e.g. "2h 54m", "4d 18h").
     public static func formatResetCountdown(to date: Date?, from now: Date = Date()) -> String? {
         guard let date else { return nil }

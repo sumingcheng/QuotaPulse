@@ -25,17 +25,19 @@
 ## Preview
 
 <p align="center">
-  <img src="assets/preview.png" width="440" alt="QuotaPulse Menu Bar and Popover Live Preview" />
+  <img src="assets/preview.png" width="380" alt="QuotaPulse Dark Mode Preview" />
+  &nbsp;
+  <img src="assets/preview_light.png" width="380" alt="QuotaPulse Light Mode Preview" />
 </p>
 
 ```text
-Stacked (Default, ~108pt, MacBook notch-friendly):
-  CPU 12% | AGY 96%
+Stacked (Default, ~98pt, MacBook notch-friendly):
+  CPU 10% | AGY 96%
   MEM 80% | CDX 56%
 
-Standard (~222pt):  CPU 12%  MEM 80%  AGY 96%  CDX 56%
-Compact  (~181pt):  C 12% · M 80% · A 96% · X 56%
-GB Mode:            CPU 12%  MEM 12.8G  AGY 96%  CDX 56%
+Standard (~222pt):  CPU 10%  MEM 80%  AGY 96%  CDX 56%
+Compact  (~181pt):  C 10% · M 80% · A 96% · X 56%
+GB Mode:            CPU 10%  MEM 12.8G  AGY 96%  CDX 56%
 ```
 
 - **Monospaced tabular digits** prevent menu bar width jitter as values change.

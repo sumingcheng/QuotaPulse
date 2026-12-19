@@ -123,5 +123,12 @@ final class ParserAndMetricsTests: XCTestCase {
         )
         XCTAssertEqual(PulseFormatting.formatGB(16 * 1_073_741_824), "16.0 GB")
         XCTAssertEqual(PulseFormatting.formatGB(16 * 1_073_741_824, compact: true), "16.0G")
+        XCTAssertEqual(
+            PulseFormatting.formatMemoryRatio(
+                usedBytes: UInt64(12.5 * 1_073_741_824.0),
+                totalBytes: 16 * 1_073_741_824
+            ),
+            "12.5/16G"
+        )
     }
 }
