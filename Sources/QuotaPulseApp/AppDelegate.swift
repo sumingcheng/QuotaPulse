@@ -1,0 +1,176 @@
+import AppKit
+import QuotaPulseCore
+import SwiftUI
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var statusItem: NSStatusItem?
+    private var popover: NSPopover?
+    private var store: MonitorStore?
+    private var wakeObserver: NSObjectProtocol?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Prevent duplicate menu bar icons if launched more than once
+        if let bundleId = Bundle.main.bundleIdentifier {
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
+            if running.count > 1 {
+                NSApp.terminate(nil)
+                return
+            }
+        }
+
+        // Pure menu bar accessory app (no Dock icon, no app menu takeover)
+        NSApp.setActivationPolicy(.accessory)
+
+        let store = MonitorStore()
+        self.store = store
+
+        let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        self.statusItem = statusItem
+
+        if let button = statusItem.button {
+            button.target = self
+            button.action = #selector(handleStatusItemClick(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.toolTip = "QuotaPulse — CPU · 内存 · agy · codex"
+        }
+
+        store.onStatusBarNeedsUpdate = { [weak self] in
+            self?.updateStatusBarTitle()
+        }
+
+        updateStatusBarTitle()
+        store.start()
+
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.store?.handleSystemWake()
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        store?.stop()
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+    }
+
+    private func updateStatusBarTitle() {
+        guard let store, let button = statusItem?.button else { return }
+        button.attributedTitle = StatusBarRenderer.render(
+            system: store.system,
+            agy: store.agy,
+            codex: store.codex,
+            style: store.menuBarStyle,
+            memoryUnit: store.memoryUnit
+        )
+    }
+
+    @objc private func handleStatusItemClick(_ sender: NSStatusBarButton) {
+        guard let event = NSApp.currentEvent else {
+            togglePopover(anchor: sender)
+            return
+        }
+
+        if event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
+            showContextMenu(anchor: sender)
+        } else {
+            togglePopover(anchor: sender)
+        }
+    }
+
+    private func togglePopover(anchor button: NSStatusBarButton) {
+        if let existing = popover, existing.isShown {
+            existing.performClose(nil)
+            return
+        }
+
+        guard let store else { return }
+        let pop: NSPopover
+        if let existing = popover {
+            pop = existing
+        } else {
+            let created = NSPopover()
+            created.behavior = .transient
+            created.animates = true
+            created.contentViewController = NSHostingController(
+                rootView: PopoverView(store: store, onQuit: {
+                    NSApp.terminate(nil)
+                })
+            )
+            self.popover = created
+            pop = created
+        }
+
+        store.refreshQuotasIfStale(maxAge: 45)
+        pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        NSApp.activate(ignoringOtherApps: true)
+        pop.contentViewController?.view.window?.makeKey()
+    }
+
+    private func showContextMenu(anchor button: NSStatusBarButton) {
+        popover?.performClose(nil)
+        guard let store else { return }
+
+        let menu = NSMenu()
+
+        let refreshItem = NSMenuItem(title: "立即刷新额度", action: #selector(menuRefreshQuotas), keyEquivalent: "r")
+        refreshItem.target = self
+        menu.addItem(refreshItem)
+
+        menu.addItem(.separator())
+
+        let toggleStyleTitle = store.menuBarStyle == .standard ? "切换为紧凑模式" : "切换为标准模式"
+        let styleItem = NSMenuItem(title: toggleStyleTitle, action: #selector(menuToggleStyle), keyEquivalent: "")
+        styleItem.target = self
+        menu.addItem(styleItem)
+
+        let toggleUnitTitle = store.memoryUnit == .percent ? "内存改为显示 GB" : "内存改为显示百分比"
+        let unitItem = NSMenuItem(title: toggleUnitTitle, action: #selector(menuToggleMemoryUnit), keyEquivalent: "")
+        unitItem.target = self
+        menu.addItem(unitItem)
+
+        let loginItem = NSMenuItem(title: "开机自动启动", action: #selector(menuToggleLaunchAtLogin), keyEquivalent: "")
+        loginItem.target = self
+        loginItem.state = store.launchAtLogin ? .on : .off
+        menu.addItem(loginItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: "退出 QuotaPulse", action: #selector(menuQuit), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+
+        statusItem?.menu = menu
+        button.performClick(nil)
+        statusItem?.menu = nil
+    }
+
+    @objc private func menuRefreshQuotas() {
+        store?.refreshQuotasNow()
+    }
+
+    @objc private func menuToggleStyle() {
+        guard let store else { return }
+        store.menuBarStyle = (store.menuBarStyle == .standard) ? .compact : .standard
+    }
+
+    @objc private func menuToggleMemoryUnit() {
+        guard let store else { return }
+        store.memoryUnit = (store.memoryUnit == .percent) ? .gigabytes : .percent
+    }
+
+    @objc private func menuToggleLaunchAtLogin() {
+        guard let store else { return }
+        store.setLaunchAtLogin(!store.launchAtLogin)
+    }
+
+    @objc private func menuQuit() {
+        NSApp.terminate(nil)
+    }
+}

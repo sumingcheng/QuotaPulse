@@ -1,0 +1,144 @@
+<p align="center">
+  <img src="assets/icon.png" width="112" height="112" alt="QuotaPulse Icon" />
+</p>
+
+<h1 align="center">QuotaPulse</h1>
+
+<p align="center">
+  <strong>极致轻量的 macOS 原生菜单栏监控工具 —— 一屏掌控 CPU、内存、Antigravity (<code>agy</code>) 与 Codex 实时额度。</strong>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple" alt="macOS 14+" />
+  <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
+  <img src="https://img.shields.io/badge/第三方依赖-0-2ea44f?style=flat-square" alt="零第三方依赖" />
+  <img src="https://img.shields.io/badge/应用体积-~2.4%20MB-0ea5e9?style=flat-square" alt="应用体积 ~2.4 MB" />
+  <img src="https://img.shields.io/badge/License-MIT-6366f1?style=flat-square" alt="MIT License" />
+</p>
+
+---
+
+## 菜单栏效果预览
+
+```text
+标准模式:   CPU 18%  MEM 64%  AGY 96%  CDX 56%
+紧凑模式:   C 18% · M 64% · A 96% · X 56%
+GB 显示:    CPU 18%  MEM 10.2G  AGY 96%  CDX 56%
+```
+
+- **等宽数字渲染**（`monospacedDigit`）：数值跳动时菜单栏宽度纹丝不动，零抖动。
+- **语义化告警着色**：日常保持系统原生配色，仅在 CPU/内存飙高、内存压力升高或剩余额度低于 25% / 10% 时自动高亮为橙色/红色。
+- **最低余量优先提示**：顶部栏中 `AGY` 与 `CDX` 自动展示所有活跃周期中的最低剩余百分比，点击即可展开查看各模型分组进度条与精确重置倒计时。
+
+---
+
+## 为什么做 QuotaPulse？
+
+现有的开发辅助工具往往要么套了一层沉重的 Electron / Chromium，要么只看硬件监控、要么只看 AI 额度，顶部菜单栏越塞越长。**QuotaPulse** 用纯 Swift 6 原生重写，把「系统脉搏」与「AI 编程额度」合二为一：
+
+| 维度 | QuotaPulse | 常见 Electron 菜单栏工具 |
+| :--- | :--- | :--- |
+| **技术栈** | 纯 Swift 6（`AppKit` + 懒加载 `SwiftUI`） | Node.js + Chromium |
+| **安装包体积** | **约 2.4 MB** | 150–300 MB |
+| **常驻空闲 CPU** | **~0.0%**（内核直采 + 合并定时器） | 1–5% |
+| **第三方依赖** | **0** | 数百个 npm 包 |
+| **Dock 图标** | 无（纯菜单栏常驻 `LSUIElement`） | 可选 |
+
+---
+
+## 核心特性
+
+- **Mach 内核直采系统指标（零子进程开销）**
+  - **CPU**：直接调用 Darwin `host_processor_info` 计算内核 ticks 差值（总占用、用户态/系统态占比、核心数与 1m/5m 平均负载），绝不轮询 `top` / `ps`。
+  - **内存**：采用与 macOS 活动监视器一致的算法（`App + 联动 + 压缩`），调用 `host_statistics64` 并直读内核内存压力等级（`kern.memorystatus_vm_pressure_level`）。
+  - **60 秒实时趋势线**：弹窗内置轻量 SwiftUI `Path` 折线图，无第三方图表库开销。
+- **官方本地 CLI 协议读取 AI 额度**
+  - **Antigravity (`agy`)**：调用官方 `agy usage --json`，完整解析各模型分组（Gemini、Claude / GPT）的 `5h` 与 `Weekly` 剩余额度及重置倒计时。
+  - **Codex (`codex`)**：通过官方 `codex app-server --stdio` JSON-RPC 2.0 协议调用 `account/rateLimits/read`，展示订阅档位、各周期余量、Credits 与重置时间，查询完毕立即回收临时进程。
+- **专为 Apple Silicon 省电与低占用设计**
+  - **双层分层轮询**：CPU/内存每 2 秒微秒级采样（500ms leeway 协同休眠）；AI 额度支持 `1m / 3m / 5m / 10m` 低频轮询 + 弹窗按需刷新 + 睡眠唤醒自动同步。
+  - **AppKit 直绘 + 弹窗懒加载**：菜单栏直接绘制 `NSAttributedString`，SwiftUI 详情面板仅在首次点击时初始化。
+  - **一键开机自启**：基于 macOS 原生 `SMAppService.mainApp`。
+
+---
+
+## 隐私与安全承诺
+
+- **完全本地运行**：不包含任何遥测统计或第三方服务器中转。
+- **零凭据接触**：所有鉴权均复用本机已登录的 `agy` 与 `codex` CLI，**绝不读取、存储、传输或打印**任何 OAuth Token、API Key、Cookie 或账号 ID。
+
+---
+
+## 环境要求
+
+- **macOS 14.0 (Sonoma)** 及以上（支持 Apple Silicon 与 Intel）
+- **Xcode / Swift 6.0+**（源码编译所需）
+- 本机已安装对应 CLI（未安装某项时会自动降级提示，不影响其他模块运行）：
+  - `agy`（v1.5.22+，支持 `agy usage --json`）
+  - `codex`（支持 `codex app-server --stdio`）
+
+---
+
+## 快速编译与本机安装
+
+```bash
+git clone https://github.com/sumingcheng/QuotaPulse.git
+cd QuotaPulse
+
+# 运行单元测试
+swift test
+
+# 编译 Release 优化版、生成应用图标、本地自签名并安装到 /Applications/QuotaPulse.app
+./scripts/build_and_install.sh
+
+# 启动应用
+open -a QuotaPulse
+```
+
+### 命令行单次探活（`--probe`）
+
+```bash
+/Applications/QuotaPulse.app/Contents/MacOS/QuotaPulse --probe
+```
+
+输出示例：
+
+```text
+MenuBar: CPU 18%  MEM 64%  AGY 96%  CDX 56%
+CPU: 18.2% (user 11.4%, sys 6.8%, cores 10, load 1.87/1.86)
+Memory: 64.1% (10.3 GB / 16.0 GB, pressure: Normal)
+AGY status: ok
+  - [Gemini] 5h: 97% (reset: 52m)
+  - [Gemini] Weekly: 96% (reset: 21h 36m)
+  - [Claude / GPT] 5h: 100% (reset: -)
+  - [Claude / GPT] Weekly: 100% (reset: -)
+Codex status: ok plan: PRO
+  - [Codex] Weekly: 56% (reset: 2d 11h)
+```
+
+---
+
+## 日常使用
+
+- **左键点击菜单栏**：展开实时硬件折线图与 `agy` / `codex` 额度明细面板（若上次更新超过 45 秒会自动触发静默刷新）。
+- **右键（或 Ctrl + 点击）菜单栏**：呼出快捷菜单（立即刷新额度、切换标准/紧凑模式、切换内存 `%`/`GB`、开机自启、退出）。
+- **面板右上角齿轮**：调整菜单栏样式、内存显示单位、额度轮询周期与开机自启动。
+
+---
+
+## 演进路线图（Roadmap）
+
+- [ ] 扩展更多 AI 编程额度源（Claude Code、Gemini CLI、Cursor 等）
+- [ ] 支持自定义顶部菜单栏显示项与排序
+- [ ] 低额度 macOS 原生系统通知提醒
+- [ ] GitHub Actions 自动构建签名 `.dmg` 与 Homebrew Cask 分发
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 协议开源。

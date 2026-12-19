@@ -1,0 +1,75 @@
+import Foundation
+
+public enum PulseFormatting {
+    /// Formats bytes as gigabytes with 1 decimal place (e.g. "18.4 GB").
+    public static func formatGB(_ bytes: UInt64, compact: Bool = false) -> String {
+        let gb = Double(bytes) / 1_073_741_824.0
+        if compact {
+            return String(format: "%.1fG", gb)
+        }
+        return String(format: "%.1f GB", gb)
+    }
+
+    /// Formats a future reset timestamp as a concise relative countdown (e.g. "2h 54m", "4d 18h").
+    public static func formatResetCountdown(to date: Date?, from now: Date = Date()) -> String? {
+        guard let date else { return nil }
+        let delta = Int(date.timeIntervalSince(now))
+        if delta <= 0 {
+            return "即将重置"
+        }
+        if delta < 60 {
+            return "<1m"
+        }
+        let minutes = delta / 60
+        let hours = minutes / 60
+        let days = hours / 24
+
+        if days > 0 {
+            let remHours = hours % 24
+            return remHours > 0 ? "\(days)d \(remHours)h" : "\(days)d"
+        }
+        if hours > 0 {
+            let remMinutes = minutes % 60
+            return remMinutes > 0 ? "\(hours)h \(remMinutes)m" : "\(hours)h"
+        }
+        return "\(minutes)m"
+    }
+
+    /// Formats elapsed time since last update.
+    public static func formatAge(since date: Date?, now: Date = Date()) -> String {
+        guard let date, date != .distantPast else { return "尚未更新" }
+        let delta = max(0, Int(now.timeIntervalSince(date)))
+        if delta < 5 { return "刚刚" }
+        if delta < 60 { return "\(delta)s 前" }
+        let mins = delta / 60
+        if mins < 60 { return "\(mins)m 前" }
+        return "\(mins / 60)h 前"
+    }
+
+    /// Plain-text summary string used for diagnostics and accessibility labels.
+    public static func menuBarSummaryText(
+        system: SystemSnapshot,
+        agy: ProviderQuotaSnapshot,
+        codex: ProviderQuotaSnapshot,
+        style: MenuBarStyle,
+        memoryUnit: MemoryDisplayUnit
+    ) -> String {
+        let cpuText = "\(Int(system.cpu.totalPercent.rounded()))%"
+        let memText: String
+        switch memoryUnit {
+        case .percent:
+            memText = "\(Int(system.memory.usedPercent.rounded()))%"
+        case .gigabytes:
+            memText = formatGB(system.memory.usedBytes, compact: true)
+        }
+        let agyText = agy.headlineRemainingPercent.map { "\($0)%" } ?? "--"
+        let cdxText = codex.headlineRemainingPercent.map { "\($0)%" } ?? "--"
+
+        switch style {
+        case .standard:
+            return "CPU \(cpuText)  MEM \(memText)  AGY \(agyText)  CDX \(cdxText)"
+        case .compact:
+            return "C \(cpuText) · M \(memText) · A \(agyText) · X \(cdxText)"
+        }
+    }
+}
