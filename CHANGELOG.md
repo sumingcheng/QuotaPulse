@@ -5,6 +5,12 @@ All notable changes to **QuotaPulse** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-20
+
+### Added
+- **Claude Code (`claude`) Quota Support**: Added `ClaudeCodeQuotaProvider` and built-in `--claude-statusline` bridge supporting Claude Code's official `statusLine` `rate_limits` JSON (`five_hour` & `seven_day` windows, automatic expiry pruning, zero Keychain prompts, zero credential access).
+- **Auto-Hide Uninstalled Providers**: Any AI CLI (`agy`, `codex`, `claude`) not installed locally now resolves to `.notInstalled` and stays completely hidden in both the menu bar and popover until installed.
+
 ## [0.1.1] - 2026-12-20
 
 ### Changed

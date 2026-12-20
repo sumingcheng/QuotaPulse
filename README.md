@@ -5,7 +5,7 @@
 <h1 align="center">QuotaPulse</h1>
 
 <p align="center">
-  <strong>Ultra-lightweight native macOS menu bar monitor for CPU, Memory, Antigravity (<code>agy</code>), and Codex quotas.</strong>
+  <strong>Ultra-lightweight native macOS menu bar monitor for CPU, Memory, Antigravity (<code>agy</code>), Codex, and Claude Code quotas.</strong>
 </p>
 
 <p align="center">
@@ -60,13 +60,14 @@ Most developer status bar utilities either wrap a Chromium runtime (Electron) or
 
 ## Features
 
-- **Zero-Chrome Dynamic Apple Ring Popover**: Shows `CPU`, `Memory` | `AGY 5h` & `AGY Weekly` | `Codex 5h` & `Codex Weekly` as pure circular gauges with no header chrome or buttons. Providers without a 5-hour cap automatically omit the 5h ring; tap any ring to smoothly inspect details, and right-click the menu bar icon for settings or quit.
+- **Zero-Chrome Dynamic Apple Ring Popover**: Shows `CPU`, `Memory` | `AGY 5h` & `AGY Weekly` | `Codex 5h` & `Codex Weekly` | `Claude 5h` & `Claude Weekly` as pure circular gauges with no header chrome or buttons. Uninstalled CLIs and absent 5-hour caps are hidden automatically; tap any ring to smoothly inspect details, and right-click the menu bar icon for settings or quit.
 - **Direct Mach Kernel Telemetry (Zero Subprocesses)**
   - **CPU**: Reads kernel ticks directly via `host_processor_info` (total, user, system, core count, and 1m/5m load averages). Never spawns `top` or `ps`.
   - **Memory**: Matches macOS Activity Monitor (`App + Wired + Compressed`) via `host_statistics64` plus real-time kernel memory pressure (`kern.memorystatus_vm_pressure_level`).
 - **Native Local AI Quota Tracking**
   - **Antigravity (`agy`)**: Queries the official `agy usage --json` CLI across model groups (Gemini, Claude/GPT) and rolling windows (`5h` & `Weekly`) with live reset countdowns.
   - **Codex (`codex`)**: Speaks the official `codex app-server --stdio` JSON-RPC 2.0 protocol (`account/rateLimits/read`), surfacing plan tier, remaining window percentages, credits, and reset timers—then immediately terminates the ephemeral process.
+  - **Claude Code (`claude`)**: Integrates cleanly with Claude Code's official `statusLine` `rate_limits` JSON via the built-in `--claude-statusline` bridge (`5h` & `Weekly` limits, zero Keychain prompts, zero credential reads, auto-hidden when Claude Code is not installed).
 - **Designed for Apple Silicon & Battery Life**
   - **Two-tier polling**: 2-second coalesced Mach sampling (`500ms` leeway) + configurable low-frequency quota polling (`1m` / `3m` / `5m` / `10m`, `15s` leeway) + instant refresh on click/wake.
   - **AppKit-first status bar**: Renders `NSAttributedString` directly onto `NSStatusBarButton`; the SwiftUI `NSPopover` is constructed lazily on first click.
@@ -83,14 +84,16 @@ flowchart LR
         M2["host_statistics64 + sysctl"] --> SM
     end
 
-    subgraph LowFreq["Low-Frequency (1m–10m · Official CLIs)"]
+    subgraph LowFreq["Low-Frequency (1m–10m · Official CLIs & Hooks)"]
         A1["agy usage --json"] --> AP["AntigravityQuotaProvider"]
         C1["codex app-server --stdio\n(account/rateLimits/read)"] --> CP["CodexQuotaProvider"]
+        L1["Claude Code statusLine\n(--claude-statusline)"] --> LP["ClaudeCodeQuotaProvider"]
     end
 
     SM --> Store["MonitorStore (@MainActor)"]
     AP --> Store
     CP --> Store
+    LP --> Store
 
     Store --> Bar["StatusBarRenderer\n(NSStatusItem · NSAttributedString)"]
     Store -. "Lazy on click" .-> Pop["PopoverView\n(NSPopover · SwiftUI)"]
@@ -105,9 +108,10 @@ flowchart LR
 ## Requirements
 
 - **Apple Silicon Mac (`arm64`, M1 or later)** running **macOS 14.0 (Sonoma)** or later *(Intel Macs are not targeted)*
-- Optional local CLIs (gracefully degrades if one is not installed):
+- Optional local CLIs (uninstalled tools are hidden automatically):
   - [Antigravity CLI](https://antigravity.google) (`agy` v1.5.22+ supporting `agy usage --json`)
   - [Codex CLI](https://github.com/openai/codex) (`codex` supporting `codex app-server --stdio`)
+  - [Claude Code](https://code.claude.com) (`claude` with official `statusLine` `rate_limits` hook)
 
 ---
 
@@ -115,13 +119,28 @@ flowchart LR
 
 ### Option 1: Download Pre-Built macOS DMG (Recommended)
 
-1. Download **`QuotaPulse-v0.1.1-macos-arm64.dmg`** from [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) (~1.8 MB, Apple Silicon only).
+1. Download **`QuotaPulse-v0.2.0-macos-arm64.dmg`** from [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) (~1.9 MB, Apple Silicon only).
 2. Open the `.dmg` and drag **QuotaPulse** into **Applications**.
 3. Since pre-release builds are ad-hoc signed, if macOS blocks the first launch, run once in Terminal:
    ```bash
    xattr -cr /Applications/QuotaPulse.app
    ```
    Then launch **QuotaPulse** from Applications or Spotlight.
+
+### Optional: Enable Claude Code Sync (Zero Keychain Prompts)
+
+If you use **Claude Code**, add this single `statusLine` entry to `~/.claude/settings.json`:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "/Applications/QuotaPulse.app/Contents/MacOS/QuotaPulse --claude-statusline"
+  }
+}
+```
+
+Whenever Claude Code runs, it pipes official `rate_limits` (`five_hour` & `seven_day`) to QuotaPulse, which stores only sanitized percentages & reset times in `~/Library/Caches/io.github.sumingcheng.QuotaPulse/claude-usage.json` (`0600`) and displays `Claude 5h` / `Claude 周` rings automatically.
 
 ### Option 2: Build from Source (Xcode / Swift 6.0+)
 
@@ -136,7 +155,7 @@ swift test
 ./scripts/build_and_install.sh
 
 # Or package a distributable Apple Silicon .dmg into ./dist/
-./scripts/package_dmg.sh 0.1.1
+./scripts/package_dmg.sh 0.2.0
 
 # Launch QuotaPulse
 open -a QuotaPulse
@@ -176,7 +195,8 @@ Codex status: ok plan: PRO
 
 ## Roadmap
 
-- [ ] Additional AI quota providers (Claude Code, Gemini CLI, Cursor)
+- [x] Claude Code quota provider (`5h` & `Weekly` via official `statusLine` hook)
+- [ ] Additional AI quota providers (Gemini CLI, Cursor)
 - [ ] Customizable menu bar item visibility & ordering (e.g., hide CPU or swap order)
 - [ ] macOS low-quota native notifications (optional alert threshold)
 - [ ] Automated signed & notarized `.dmg` releases + Homebrew Cask formula

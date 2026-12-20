@@ -8,7 +8,7 @@ public struct AntigravityQuotaProvider: Sendable {
             return ProviderQuotaSnapshot(
                 providerName: "Antigravity",
                 shortCode: "AGY",
-                status: .unavailable("未找到 agy CLI"),
+                status: .notInstalled,
                 updatedAt: Date()
             )
         }

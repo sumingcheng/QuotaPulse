@@ -12,7 +12,7 @@ public struct CodexQuotaProvider: Sendable {
             return ProviderQuotaSnapshot(
                 providerName: "Codex",
                 shortCode: "CDX",
-                status: .unavailable("未找到 codex CLI"),
+                status: .notInstalled,
                 updatedAt: Date()
             )
         }

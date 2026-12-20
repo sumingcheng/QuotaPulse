@@ -14,20 +14,33 @@ struct PopoverView: View {
         case quota(providerCode: String, ringId: String)
     }
 
-    private var agyRings: [QuotaWindowRing] {
-        store.agy.windowRings(displayPrefix: "AGY")
+    private struct ProviderSection: Identifiable {
+        let id: String
+        let snapshot: ProviderQuotaSnapshot
+        let rings: [QuotaWindowRing]
     }
 
-    private var codexRings: [QuotaWindowRing] {
-        store.codex.windowRings(displayPrefix: "Codex")
+    private var visibleSections: [ProviderSection] {
+        let specs: [(ProviderQuotaSnapshot, String)] = [
+            (store.agy, "AGY"),
+            (store.codex, "Codex"),
+            (store.claude, "Claude")
+        ]
+        return specs.compactMap { snap, prefix in
+            let rings = snap.windowRings(displayPrefix: prefix)
+            guard !rings.isEmpty else { return nil }
+            return ProviderSection(id: snap.shortCode, snapshot: snap, rings: rings)
+        }
     }
 
     private var computedWidth: CGFloat {
-        let ringCount = 2 + agyRings.count + codexRings.count
+        let sections = visibleSections
+        let ringCount = 2 + sections.reduce(0) { $0 + $1.rings.count }
+        let dividerCount = sections.count
         let tileWidth: CGFloat = 66
         let dividerWidth: CGFloat = 9
         let horizontalPadding: CGFloat = 24
-        return CGFloat(ringCount) * tileWidth + dividerWidth * 2 + horizontalPadding
+        return CGFloat(ringCount) * tileWidth + CGFloat(dividerCount) * dividerWidth + horizontalPadding
     }
 
     var body: some View {
@@ -88,37 +101,21 @@ struct PopoverView: View {
                 toggleSelection(.memory)
             }
 
-            hairlineDivider
+            ForEach(visibleSections) { section in
+                hairlineDivider
 
-            // Section 2: Antigravity (5h / Weekly — only shown if active)
-            ForEach(agyRings) { ring in
-                let sel = RingSelection.quota(providerCode: store.agy.shortCode, ringId: ring.id)
-                RingGaugeTile(
-                    title: ring.title,
-                    subtitle: ringSubtitle(ring, planBadge: nil),
-                    valueText: ringValueText(ring),
-                    progress: (ring.remainingPercent ?? 0) / 100.0,
-                    tint: ringColor(ring),
-                    isSelected: selectedRing == sel
-                ) {
-                    toggleSelection(sel)
-                }
-            }
-
-            hairlineDivider
-
-            // Section 3: Codex (5h / Weekly — only shown if active)
-            ForEach(codexRings) { ring in
-                let sel = RingSelection.quota(providerCode: store.codex.shortCode, ringId: ring.id)
-                RingGaugeTile(
-                    title: ring.title,
-                    subtitle: ringSubtitle(ring, planBadge: store.codex.planBadge),
-                    valueText: ringValueText(ring),
-                    progress: (ring.remainingPercent ?? 0) / 100.0,
-                    tint: ringColor(ring),
-                    isSelected: selectedRing == sel
-                ) {
-                    toggleSelection(sel)
+                ForEach(section.rings) { ring in
+                    let sel = RingSelection.quota(providerCode: section.snapshot.shortCode, ringId: ring.id)
+                    RingGaugeTile(
+                        title: ring.title,
+                        subtitle: ringSubtitle(ring, planBadge: section.snapshot.planBadge),
+                        valueText: ringValueText(ring),
+                        progress: (ring.remainingPercent ?? 0) / 100.0,
+                        tint: ringColor(ring),
+                        isSelected: selectedRing == sel
+                    ) {
+                        toggleSelection(sel)
+                    }
                 }
             }
         }
@@ -169,10 +166,8 @@ struct PopoverView: View {
                 .foregroundStyle(.secondary)
 
             case .quota(let code, let ringId):
-                if code == store.agy.shortCode {
-                    quotaRingDetail(snapshot: store.agy, rings: agyRings, ringId: ringId)
-                } else {
-                    quotaRingDetail(snapshot: store.codex, rings: codexRings, ringId: ringId)
+                if let section = visibleSections.first(where: { $0.snapshot.shortCode == code }) {
+                    quotaRingDetail(snapshot: section.snapshot, rings: section.rings, ringId: ringId)
                 }
             }
         }
@@ -228,6 +223,8 @@ struct PopoverView: View {
             Text("正在读取本地 \(snapshot.shortCode) 额度…")
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
+        case .notInstalled:
+            EmptyView()
         case .unavailable(let msg), .error(let msg):
             Text(msg)
                 .font(.system(size: 10))
@@ -248,7 +245,8 @@ struct PopoverView: View {
         if ring.status != .ok {
             switch ring.status {
             case .idle, .loading: return "读取中"
-            case .unavailable: return "未就绪"
+            case .notInstalled: return ""
+            case .unavailable: return "待配置"
             case .error: return "异常"
             case .ok: break
             }

@@ -59,11 +59,10 @@ public enum PulseFormatting {
         return "\(mins / 60)h 前"
     }
 
-    /// Plain-text summary string used for diagnostics and accessibility labels.
+    /// Plain-text summary string used for tooltips, diagnostics, and accessibility labels.
     public static func menuBarSummaryText(
         system: SystemSnapshot,
-        agy: ProviderQuotaSnapshot,
-        codex: ProviderQuotaSnapshot,
+        providers: [ProviderQuotaSnapshot],
         style: MenuBarStyle,
         memoryUnit: MemoryDisplayUnit
     ) -> String {
@@ -75,18 +74,32 @@ public enum PulseFormatting {
         case .gigabytes:
             memText = formatGB(system.memory.usedBytes, compact: true)
         }
-        let agyText = agy.headlineRemainingPercent.map { "\($0)%" } ?? "--"
-        let cdxText = codex.headlineRemainingPercent.map { "\($0)%" } ?? "--"
+
+        let visible = providers.filter(\.isVisibleInUI)
+        let providerParts: [String] = visible.map { p in
+            let val = p.headlineRemainingPercent.map { "\($0)%" } ?? "--"
+            switch style {
+            case .compact:
+                let initial = p.shortCode == "CDX" ? "X" : String(p.shortCode.prefix(1))
+                return "\(initial) \(val)"
+            default:
+                return "\(p.shortCode) \(val)"
+            }
+        }
 
         switch style {
         case .icon:
-            return "CPU \(cpuText) · 内存 \(memText) · AGY \(agyText) · CDX \(cdxText)"
+            let base = ["CPU \(cpuText)", "内存 \(memText)"] + providerParts
+            return base.joined(separator: " · ")
         case .stacked:
-            return "CPU \(cpuText) AGY \(agyText) / MEM \(memText) CDX \(cdxText)"
+            let right = providerParts.joined(separator: " ")
+            return right.isEmpty ? "CPU \(cpuText) / MEM \(memText)" : "CPU \(cpuText) / MEM \(memText) | \(right)"
         case .standard:
-            return "CPU \(cpuText)  MEM \(memText)  AGY \(agyText)  CDX \(cdxText)"
+            let base = ["CPU \(cpuText)", "MEM \(memText)"] + providerParts
+            return base.joined(separator: "  ")
         case .compact:
-            return "C \(cpuText) · M \(memText) · A \(agyText) · X \(cdxText)"
+            let base = ["C \(cpuText)", "M \(memText)"] + providerParts
+            return base.joined(separator: " · ")
         }
     }
 }

@@ -5,7 +5,7 @@
 <h1 align="center">QuotaPulse</h1>
 
 <p align="center">
-  <strong>极致轻量的 macOS 原生菜单栏监控工具 —— 一屏掌控 CPU、内存、Antigravity (<code>agy</code>) 与 Codex 实时额度。</strong>
+  <strong>极致轻量的 macOS 原生菜单栏监控工具 —— 一屏掌控 CPU、内存、Antigravity (<code>agy</code>)、Codex 与 Claude Code 实时额度。</strong>
 </p>
 
 <p align="center">
@@ -60,13 +60,14 @@
 
 ## 核心特性
 
-- **零干扰动态圆环小卡片**：无标题栏、无产品名、无按钮，左键点开即纯粹展示 `CPU` / `内存` | `AGY 5h` / `AGY 周` | `Codex 5h` / `Codex 周` 圆环仪表（无 5 小时维度限制的账号自动隐藏对应 5h 圆环），轻点任意圆环平滑展开对应周期明细，全部设置与退出统一收进右键菜单。
+- **零干扰动态圆环小卡片**：无标题栏、无产品名、无按钮，左键点开即纯粹展示 `CPU` / `内存` | `AGY 5h` / `AGY 周` | `Codex 5h` / `Codex 周` | `Claude 5h` / `Claude 周` 圆环仪表（未安装的 CLI 与无 5 小时限制的周期自动隐藏），轻点任意圆环平滑展开对应周期明细，全部设置与退出统一收进右键菜单。
 - **Mach 内核直采系统指标（零子进程开销）**
   - **CPU**：直接调用 Darwin `host_processor_info` 计算内核 ticks 差值（总占用、用户态/系统态占比、核心数与 1m/5m 平均负载），绝不轮询 `top` / `ps`。
   - **内存**：采用与 macOS 活动监视器一致的算法（`App + 联动 + 压缩`），调用 `host_statistics64` 并直读内核内存压力等级（`kern.memorystatus_vm_pressure_level`）。
 - **官方本地 CLI 协议读取 AI 额度**
   - **Antigravity (`agy`)**：调用官方 `agy usage --json`，完整解析各模型分组（Gemini、Claude / GPT）的 `5h` 与 `Weekly` 剩余额度及重置倒计时。
   - **Codex (`codex`)**：通过官方 `codex app-server --stdio` JSON-RPC 2.0 协议调用 `account/rateLimits/read`，展示订阅档位、各周期余量、Credits 与重置时间，查询完毕立即回收临时进程。
+  - **Claude Code (`claude`)**：内置官方 `statusLine` 桥接模式（`--claude-statusline`），零钥匙串弹窗、零凭据接触地接收 `five_hour` 与 `seven_day` 官方额度，本机未安装时自动隐身零干扰。
 - **专为 Apple Silicon 省电与低占用设计**
   - **双层分层轮询**：CPU/内存每 2 秒微秒级采样（500ms leeway 协同休眠）；AI 额度支持 `1m / 3m / 5m / 10m` 低频轮询 + 弹窗按需刷新 + 睡眠唤醒自动同步。
   - **AppKit 直绘 + 弹窗懒加载**：菜单栏直接绘制 `NSAttributedString`，SwiftUI 详情面板仅在首次点击时初始化。
@@ -84,9 +85,10 @@
 ## 环境要求
 
 - **Apple Silicon Mac（`arm64`，M1 及以上）**，系统需 **macOS 14.0 (Sonoma)** 及以上（不兼容旧款 Intel 芯片）
-- 本机已安装对应 CLI（未安装某项时会自动降级提示，不影响其他模块运行）：
+- 本机可选 CLI（未安装的自动隐藏，不影响其他模块）：
   - `agy`（v1.5.22+，支持 `agy usage --json`）
   - `codex`（支持 `codex app-server --stdio`）
+  - `claude`（Claude Code，配合官方 `statusLine` `rate_limits` 钩子）
 
 ---
 
@@ -94,12 +96,27 @@
 
 ### 方式一：直接下载预编译 `.dmg` 安装包（推荐）
 
-1. 前往 [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) 下载 **`QuotaPulse-v0.1.1-macos-arm64.dmg`**（约 `1.8 MB`，仅支持 Apple Silicon）。
+1. 前往 [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) 下载 **`QuotaPulse-v0.2.0-macos-arm64.dmg`**（约 `1.9 MB`，仅支持 Apple Silicon）。
 2. 双击打开 `.dmg`，将 **QuotaPulse** 拖入 **Applications（应用程序）** 文件夹。
 3. 预发布版本采用本地自签名，如首次打开遇到 macOS 安全拦截，在终端执行一次解除隔离属性即可：
    ```bash
    xattr -cr /Applications/QuotaPulse.app
    ```
+
+### 可选：接入 Claude Code 额度（零钥匙串弹窗）
+
+如果本机安装了 **Claude Code**，只需在 `~/.claude/settings.json` 里添加一行 `statusLine` 配置：
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "/Applications/QuotaPulse.app/Contents/MacOS/QuotaPulse --claude-statusline"
+  }
+}
+```
+
+Claude Code 对话时会自动将官方 `rate_limits`（5 小时与 7 天额度）同步给 QuotaPulse，仅本地保存脱敏后的百分比与重置时间（`0600` 权限），并在卡片里自动呈现 `Claude 5h` / `Claude 周` 圆环。
 
 ### 方式二：源码编译与打包（需 Xcode / Swift 6.0+）
 
@@ -114,7 +131,7 @@ swift test
 ./scripts/build_and_install.sh
 
 # 或打包生成可分发的 Apple Silicon .dmg 安装镜像（输出至 ./dist/）
-./scripts/package_dmg.sh 0.1.1
+./scripts/package_dmg.sh 0.2.0
 
 # 启动应用
 open -a QuotaPulse
@@ -152,7 +169,8 @@ Codex status: ok plan: PRO
 
 ## 演进路线图（Roadmap）
 
-- [ ] 扩展更多 AI 编程额度源（Claude Code、Gemini CLI、Cursor 等）
+- [x] 支持 Claude Code 额度（官方 `statusLine` 零凭据接入 `5h` 与 `周` 维度）
+- [ ] 扩展更多 AI 编程额度源（Gemini CLI、Cursor 等）
 - [ ] 支持自定义顶部菜单栏显示项与排序
 - [ ] 低额度 macOS 原生系统通知提醒
 - [ ] GitHub Actions 自动构建签名 `.dmg` 与 Homebrew Cask 分发

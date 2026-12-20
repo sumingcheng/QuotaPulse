@@ -74,8 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         StatusBarRenderer.apply(
             to: button,
             system: store.system,
-            agy: store.agy,
-            codex: store.codex,
+            providers: store.visibleQuotaProviders,
             style: store.menuBarStyle,
             memoryUnit: store.memoryUnit
         )
@@ -133,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func updatePopoverSize(_ target: CGSize) {
-        let clampedW = max(280, min(520, ceil(target.width)))
+        let clampedW = max(160, min(620, ceil(target.width)))
         let clampedH = max(92, min(420, ceil(target.height)))
         DispatchQueue.main.async { [weak self] in
             guard let self, let pop = self.popover else { return }

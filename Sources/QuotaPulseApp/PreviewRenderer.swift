@@ -25,7 +25,8 @@ enum PreviewRenderer {
 
         async let agyFetch = AntigravityQuotaProvider().fetch()
         async let codexFetch = CodexQuotaProvider().fetch()
-        let (agy, codex) = await (agyFetch, codexFetch)
+        async let claudeFetch = ClaudeCodeQuotaProvider().fetch()
+        let (agy, codex, claude) = await (agyFetch, codexFetch, claudeFetch)
 
         let cpuHistory = buildSparkline(realSamples: cpuSamples, targetCount: 20)
         let memHistory = buildSparkline(realSamples: memSamples, targetCount: 20)
@@ -37,16 +38,18 @@ enum PreviewRenderer {
             system: latestSys,
             agy: agy,
             codex: codex,
+            claude: claude,
             cpuHistory: cpuHistory,
             memoryHistory: memHistory
         )
+
+        let providers = [agy, codex, claude]
 
         let darkPopover = renderPopover(store: store, appearance: NSAppearance(named: .darkAqua)!)
         let darkData = composeShowcasePNG(
             popoverBitmap: darkPopover,
             system: latestSys,
-            agy: agy,
-            codex: codex,
+            providers: providers,
             isDark: true
         )
         let darkPath = outputDir.appendingPathComponent("preview.png")
@@ -57,8 +60,7 @@ enum PreviewRenderer {
         let lightData = composeShowcasePNG(
             popoverBitmap: lightPopover,
             system: latestSys,
-            agy: agy,
-            codex: codex,
+            providers: providers,
             isDark: false
         )
         let lightPath = outputDir.appendingPathComponent("preview_light.png")
@@ -133,8 +135,7 @@ enum PreviewRenderer {
     private static func composeShowcasePNG(
         popoverBitmap: NSBitmapImageRep,
         system: SystemSnapshot,
-        agy: ProviderQuotaSnapshot,
-        codex: ProviderQuotaSnapshot,
+        providers: [ProviderQuotaSnapshot],
         isDark: Bool
     ) -> Data {
         let popSize = popoverBitmap.size
@@ -227,8 +228,7 @@ enum PreviewRenderer {
             // Single sleek Apple-native icon in the top menu bar
             let iconImg = StatusBarRenderer.renderSingleIconImage(
                 system: system,
-                agy: agy,
-                codex: codex
+                providers: providers
             )
             let pillW: CGFloat = 28
             let pillH: CGFloat = 22

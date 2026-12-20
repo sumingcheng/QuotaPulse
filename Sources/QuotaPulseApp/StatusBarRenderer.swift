@@ -1,8 +1,8 @@
 import AppKit
 import QuotaPulseCore
 
-/// Renders the menu bar telemetry directly via AppKit (NSAttributedString or lazy NSImage).
-/// Avoids SwiftUI layout overhead in the status bar so 2-second ticks cost virtually zero CPU.
+/// Renders the menu bar item directly via AppKit (bespoke vector icon, stacked image, or attributed string).
+/// Avoids SwiftUI layout overhead in the status bar so ticks cost virtually zero CPU.
 @MainActor
 enum StatusBarRenderer {
     private static let tagFont = NSFont.systemFont(ofSize: 9.5, weight: .semibold)
@@ -15,15 +15,15 @@ enum StatusBarRenderer {
     static func apply(
         to button: NSStatusBarButton,
         system: SystemSnapshot,
-        agy: ProviderQuotaSnapshot,
-        codex: ProviderQuotaSnapshot,
+        providers: [ProviderQuotaSnapshot],
         style: MenuBarStyle,
         memoryUnit: MemoryDisplayUnit
     ) {
+        let visible = providers.filter(\.isVisibleInUI)
+
         button.toolTip = PulseFormatting.menuBarSummaryText(
             system: system,
-            agy: agy,
-            codex: codex,
+            providers: visible,
             style: .icon,
             memoryUnit: memoryUnit
         )
@@ -32,14 +32,13 @@ enum StatusBarRenderer {
         case .icon:
             button.attributedTitle = NSAttributedString(string: "")
             button.imagePosition = .imageOnly
-            button.image = renderSingleIconImage(system: system, agy: agy, codex: codex)
+            button.image = renderSingleIconImage(system: system, providers: visible)
         case .stacked:
             button.attributedTitle = NSAttributedString(string: "")
             button.imagePosition = .imageOnly
             button.image = renderStackedImage(
                 system: system,
-                agy: agy,
-                codex: codex,
+                providers: visible,
                 memoryUnit: memoryUnit
             )
         case .standard, .compact:
@@ -47,8 +46,7 @@ enum StatusBarRenderer {
             button.imagePosition = .noImage
             button.attributedTitle = renderSingleLine(
                 system: system,
-                agy: agy,
-                codex: codex,
+                providers: visible,
                 style: style,
                 memoryUnit: memoryUnit
             )
@@ -59,10 +57,9 @@ enum StatusBarRenderer {
 
     static func renderSingleIconImage(
         system: SystemSnapshot,
-        agy: ProviderQuotaSnapshot,
-        codex: ProviderQuotaSnapshot
+        providers: [ProviderQuotaSnapshot]
     ) -> NSImage {
-        let alertColor = overallAlertColor(system: system, agy: agy, codex: codex)
+        let alertColor = overallAlertColor(system: system, providers: providers)
         return renderBrandMarkImage(alertColor: alertColor)
     }
 
@@ -75,7 +72,6 @@ enum StatusBarRenderer {
             let radius: CGFloat = 6.1
             let strokeWidth: CGFloat = 1.85
 
-            // Ring arc: leaves a clean optical notch around 45° (top-right in non-flipped coords)
             let ringPath = NSBezierPath()
             ringPath.appendArc(
                 withCenter: center,
@@ -91,7 +87,6 @@ enum StatusBarRenderer {
             ringColor.setStroke()
             ringPath.stroke()
 
-            // Floating pulse dot nestled cleanly inside the 45° top-right gap
             let angleRad = 45.0 * Double.pi / 180.0
             let dotCenter = NSPoint(
                 x: center.x + CGFloat(cos(angleRad)) * radius,
@@ -116,11 +111,11 @@ enum StatusBarRenderer {
 
     private static func overallAlertColor(
         system: SystemSnapshot,
-        agy: ProviderQuotaSnapshot,
-        codex: ProviderQuotaSnapshot
+        providers: [ProviderQuotaSnapshot]
     ) -> NSColor? {
-        let minQuota = [agy.headlineRemainingPercent, codex.headlineRemainingPercent]
-            .compactMap { $0 }
+        let minQuota = providers
+            .filter(\.isVisibleInUI)
+            .compactMap(\.headlineRemainingPercent)
             .min()
 
         if system.cpu.totalPercent >= 92 || system.memory.pressure == .critical || (minQuota ?? 100) <= 10 {
@@ -132,12 +127,11 @@ enum StatusBarRenderer {
         return nil
     }
 
-    // MARK: - Dual-Row Stacked Image (~108pt wide, MacBook Pro notch-friendly)
+    // MARK: - Dual-Row Stacked Image (~98pt for 2 providers, auto-scales for 1–3 providers)
 
     static func renderStackedImage(
         system: SystemSnapshot,
-        agy: ProviderQuotaSnapshot,
-        codex: ProviderQuotaSnapshot,
+        providers: [ProviderQuotaSnapshot],
         memoryUnit: MemoryDisplayUnit
     ) -> NSImage {
         let cpuText = "\(Int(system.cpu.totalPercent.rounded()))%"
@@ -152,69 +146,45 @@ enum StatusBarRenderer {
         }
         let memColor = memoryValueColor(memory: system.memory)
 
-        let agyPct = agy.headlineRemainingPercent
-        let agyText = agyPct.map { "\($0)%" } ?? (agy.status == .loading ? "…" : "--")
-        let agyColor = quotaValueColor(remainingPercent: agyPct, status: agy.status)
-
-        let cdxPct = codex.headlineRemainingPercent
-        let cdxText = cdxPct.map { "\($0)%" } ?? (codex.status == .loading ? "…" : "--")
-        let cdxColor = quotaValueColor(remainingPercent: cdxPct, status: codex.status)
+        let active = providers.filter(\.isVisibleInUI)
+        let quotaCols = Int(ceil(Double(active.count) / 2.0))
 
         let leftColWidth: CGFloat = (memoryUnit == .gigabytes) ? 51 : 43
-        let rightColWidth: CGFloat = 43
+        let quotaColWidth: CGFloat = 43
         let dividerGap: CGFloat = 8
+        let colGap: CGFloat = 6
         let padX: CGFloat = 2
-        let totalWidth = padX * 2 + leftColWidth + dividerGap + rightColWidth
+
+        var totalWidth = padX * 2 + leftColWidth
+        if quotaCols > 0 {
+            totalWidth += dividerGap + CGFloat(quotaCols) * quotaColWidth + CGFloat(max(0, quotaCols - 1)) * colGap
+        }
         let totalHeight: CGFloat = 22
 
         let image = NSImage(size: NSSize(width: totalWidth, height: totalHeight), flipped: true) { rect in
             let tagColor = NSColor.secondaryLabelColor
 
             // Left column: Hardware (CPU / MEM)
-            drawStackedCell(
-                tag: "CPU",
-                value: cpuText,
-                tagColor: tagColor,
-                valueColor: cpuColor,
-                x: padX,
-                y: 0.5,
-                width: leftColWidth
-            )
-            drawStackedCell(
-                tag: "MEM",
-                value: memText,
-                tagColor: tagColor,
-                valueColor: memColor,
-                x: padX,
-                y: 11.0,
-                width: leftColWidth
-            )
+            drawStackedCell(tag: "CPU", value: cpuText, tagColor: tagColor, valueColor: cpuColor, x: padX, y: 0.5, width: leftColWidth)
+            drawStackedCell(tag: "MEM", value: memText, tagColor: tagColor, valueColor: memColor, x: padX, y: 11.0, width: leftColWidth)
 
-            // Subtle vertical hairline separator between Hardware and AI Quotas
+            guard !active.isEmpty else { return true }
+
             let divX = padX + leftColWidth + (dividerGap / 2.0)
             NSColor.tertiaryLabelColor.withAlphaComponent(0.45).setFill()
             NSRect(x: divX, y: 3.5, width: 0.75, height: rect.height - 7.0).fill()
 
-            // Right column: AI Quotas (AGY / CDX)
-            let rightX = padX + leftColWidth + dividerGap
-            drawStackedCell(
-                tag: "AGY",
-                value: agyText,
-                tagColor: tagColor,
-                valueColor: agyColor,
-                x: rightX,
-                y: 0.5,
-                width: rightColWidth
-            )
-            drawStackedCell(
-                tag: "CDX",
-                value: cdxText,
-                tagColor: tagColor,
-                valueColor: cdxColor,
-                x: rightX,
-                y: 11.0,
-                width: rightColWidth
-            )
+            let baseX = padX + leftColWidth + dividerGap
+            for (idx, provider) in active.enumerated() {
+                let col = idx / 2
+                let row = idx % 2
+                let x = baseX + CGFloat(col) * (quotaColWidth + colGap)
+                let y: CGFloat = (row == 0) ? 0.5 : 11.0
+                let pct = provider.headlineRemainingPercent
+                let text = pct.map { "\($0)%" } ?? (provider.status == .loading ? "…" : "--")
+                let color = quotaValueColor(remainingPercent: pct, status: provider.status)
+                drawStackedCell(tag: provider.shortCode, value: text, tagColor: tagColor, valueColor: color, x: x, y: y, width: quotaColWidth)
+            }
 
             return true
         }
@@ -234,17 +204,11 @@ enum StatusBarRenderer {
     ) {
         let tagAttr = NSAttributedString(
             string: tag,
-            attributes: [
-                .font: stackedTagFont,
-                .foregroundColor: tagColor
-            ]
+            attributes: [.font: stackedTagFont, .foregroundColor: tagColor]
         )
         let valAttr = NSAttributedString(
             string: value,
-            attributes: [
-                .font: stackedValueFont,
-                .foregroundColor: valueColor
-            ]
+            attributes: [.font: stackedValueFont, .foregroundColor: valueColor]
         )
 
         let valSize = valAttr.size()
@@ -256,8 +220,7 @@ enum StatusBarRenderer {
 
     static func renderSingleLine(
         system: SystemSnapshot,
-        agy: ProviderQuotaSnapshot,
-        codex: ProviderQuotaSnapshot,
+        providers: [ProviderQuotaSnapshot],
         style: MenuBarStyle,
         memoryUnit: MemoryDisplayUnit
     ) -> NSAttributedString {
@@ -276,24 +239,26 @@ enum StatusBarRenderer {
         }
         let memColor = memoryValueColor(memory: system.memory)
 
-        let agyPct = agy.headlineRemainingPercent
-        let agyText = agyPct.map { "\($0)%" } ?? (agy.status == .loading ? "…" : "--")
-        let agyColor = quotaValueColor(remainingPercent: agyPct, status: agy.status)
-
-        let cdxPct = codex.headlineRemainingPercent
-        let cdxText = cdxPct.map { "\($0)%" } ?? (codex.status == .loading ? "…" : "--")
-        let cdxColor = quotaValueColor(remainingPercent: cdxPct, status: codex.status)
-
         let isCompact = (style == .compact)
         let separator = isCompact ? " · " : "  "
 
         appendMetric(into: result, tag: isCompact ? "C" : "CPU", value: cpuText, valueColor: cpuColor)
         appendSeparator(into: result, text: separator)
         appendMetric(into: result, tag: isCompact ? "M" : "MEM", value: memText, valueColor: memColor)
-        appendSeparator(into: result, text: separator)
-        appendMetric(into: result, tag: isCompact ? "A" : "AGY", value: agyText, valueColor: agyColor)
-        appendSeparator(into: result, text: separator)
-        appendMetric(into: result, tag: isCompact ? "X" : "CDX", value: cdxText, valueColor: cdxColor)
+
+        for provider in providers.filter(\.isVisibleInUI) {
+            appendSeparator(into: result, text: separator)
+            let pct = provider.headlineRemainingPercent
+            let text = pct.map { "\($0)%" } ?? (provider.status == .loading ? "…" : "--")
+            let color = quotaValueColor(remainingPercent: pct, status: provider.status)
+            let tag: String
+            if isCompact {
+                tag = (provider.shortCode == "CDX") ? "X" : String(provider.shortCode.prefix(1))
+            } else {
+                tag = provider.shortCode
+            }
+            appendMetric(into: result, tag: tag, value: text, valueColor: color)
+        }
 
         return result
     }

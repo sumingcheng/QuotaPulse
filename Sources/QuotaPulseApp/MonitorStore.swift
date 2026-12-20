@@ -8,6 +8,11 @@ final class MonitorStore: ObservableObject {
     @Published private(set) var system: SystemSnapshot = .empty
     @Published private(set) var agy: ProviderQuotaSnapshot = .initial(name: "Antigravity", shortCode: "AGY")
     @Published private(set) var codex: ProviderQuotaSnapshot = .initial(name: "Codex", shortCode: "CDX")
+    @Published private(set) var claude: ProviderQuotaSnapshot = ProviderQuotaSnapshot(
+        providerName: "Claude Code",
+        shortCode: "CLD",
+        status: .notInstalled
+    )
     @Published private(set) var isRefreshingQuotas: Bool = false
     @Published private(set) var cpuHistory: [Double] = []
     @Published private(set) var memoryHistory: [Double] = []
@@ -47,6 +52,7 @@ final class MonitorStore: ObservableObject {
     private let systemMonitor = SystemMonitor()
     private let agyProvider = AntigravityQuotaProvider()
     private let codexProvider = CodexQuotaProvider()
+    private let claudeProvider = ClaudeCodeQuotaProvider()
     private let maxHistoryCount = 30
 
     private var systemTimer: DispatchSourceTimer?
@@ -109,11 +115,21 @@ final class MonitorStore: ObservableObject {
         refreshQuotasIfStale(maxAge: 60)
     }
 
+    var visibleQuotaProviders: [ProviderQuotaSnapshot] {
+        [agy, codex, claude].filter(\.isVisibleInUI)
+    }
+
     func refreshQuotasIfStale(maxAge: TimeInterval = 45) {
         let now = Date()
-        let agyStale = agy.updatedAt.map { now.timeIntervalSince($0) > maxAge } ?? true
-        let cdxStale = codex.updatedAt.map { now.timeIntervalSince($0) > maxAge } ?? true
-        if agyStale || cdxStale {
+        let active = [agy, codex, claude].filter { $0.status != .notInstalled }
+        if active.isEmpty {
+            refreshQuotasNow()
+            return
+        }
+        let anyStale = active.contains { snap in
+            snap.updatedAt.map { now.timeIntervalSince($0) > maxAge } ?? true
+        }
+        if anyStale {
             refreshQuotasNow()
         }
     }
@@ -132,16 +148,19 @@ final class MonitorStore: ObservableObject {
 
         let agyProv = self.agyProvider
         let codexProv = self.codexProvider
+        let claudeProv = self.claudeProvider
 
         Task.detached(priority: .utility) {
             async let agyResult = agyProv.fetch()
             async let codexResult = codexProv.fetch()
-            let (newAgy, newCodex) = await (agyResult, codexResult)
+            async let claudeResult = claudeProv.fetch()
+            let (newAgy, newCodex, newClaude) = await (agyResult, codexResult, claudeResult)
 
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.agy = newAgy
                 self.codex = newCodex
+                self.claude = newClaude
                 self.isRefreshingQuotas = false
                 self.notifyStatusBar()
             }
@@ -169,19 +188,21 @@ final class MonitorStore: ObservableObject {
     }
 
     var lastQuotaUpdate: Date? {
-        [agy.updatedAt, codex.updatedAt].compactMap { $0 }.max()
+        [agy.updatedAt, codex.updatedAt, claude.updatedAt].compactMap { $0 }.max()
     }
 
     func applyPreviewData(
         system: SystemSnapshot,
         agy: ProviderQuotaSnapshot,
         codex: ProviderQuotaSnapshot,
+        claude: ProviderQuotaSnapshot = ProviderQuotaSnapshot(providerName: "Claude Code", shortCode: "CLD", status: .notInstalled),
         cpuHistory: [Double],
         memoryHistory: [Double]
     ) {
         self.system = system
         self.agy = agy
         self.codex = codex
+        self.claude = claude
         self.cpuHistory = cpuHistory
         self.memoryHistory = memoryHistory
     }

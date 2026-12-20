@@ -149,6 +149,84 @@ final class ParserAndMetricsTests: XCTestCase {
         XCTAssertEqual(Int(agyRings[1].remainingPercent ?? -1), 95)
     }
 
+    func testClaudeCodeStatusLineParsingAndRoundTrip() async throws {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let fiveHourReset = Int(now.addingTimeInterval(3 * 3600).timeIntervalSince1970)
+        let weekReset = Int(now.addingTimeInterval(5 * 86400).timeIntervalSince1970)
+
+        // 1. Official Claude Code statusLine stdin JSON (both 5h and 7d)
+        let statusLineJSON = """
+        {
+          "model": { "display_name": "Claude Opus 4.7" },
+          "cwd": "/private/secret/project",
+          "rate_limits": {
+            "five_hour": {
+              "used_percentage": 34.0,
+              "resets_at": \(fiveHourReset)
+            },
+            "seven_day": {
+              "used_percentage": 12.0,
+              "resets_at": \(weekReset)
+            }
+          }
+        }
+        """.data(using: .utf8)!
+
+        let tempFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quotapulse-test-claude-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+
+        let statusOutput = try ClaudeCodeQuotaProvider.ingestStatusLineStdin(statusLineJSON, to: tempFile, now: now)
+        XCTAssertEqual(statusOutput, "QuotaPulse · 5h 66% · 7d 88%")
+
+        // Verify sanitized cache never persists `cwd`
+        let savedText = try String(contentsOf: tempFile, encoding: .utf8)
+        XCTAssertFalse(savedText.contains("/private/secret/project"))
+
+        // Read back via provider
+        let provider = ClaudeCodeQuotaProvider(snapshotURL: tempFile, detectInstalledCLI: { true })
+        let fetched = await provider.fetch(now: now)
+        XCTAssertEqual(fetched.status, .ok)
+        let rings = fetched.windowRings(displayPrefix: "Claude")
+        XCTAssertEqual(rings.map(\.title), ["Claude 5h", "Claude 周"])
+        XCTAssertEqual(Int(rings[0].remainingPercent ?? -1), 66)
+        XCTAssertEqual(Int(rings[1].remainingPercent ?? -1), 88)
+
+        // 2. Expired 5h window is automatically omitted while valid 7d remains
+        let later = now.addingTimeInterval(4 * 3600)
+        let fetchedLater = await provider.fetch(now: later)
+        let ringsLater = fetchedLater.windowRings(displayPrefix: "Claude")
+        XCTAssertEqual(ringsLater.map(\.title), ["Claude 周"])
+
+        // 3. ISO-8601 flat usage format with model-specific weekly bucket
+        let flatISO = """
+        {
+          "five_hour": { "utilization": 25.0, "resets_at": "2026-12-20T18:00:00Z" },
+          "seven_day": { "utilization": 40.0, "resets_at": "2026-12-25T00:00:00Z" },
+          "seven_day_sonnet": { "utilization": 10.0, "resets_at": "2026-12-25T00:00:00Z" },
+          "extra_usage": { "is_enabled": true, "used_credits": 12, "monthly_limit": 100 }
+        }
+        """.data(using: .utf8)!
+        let refNow = ISO8601DateFormatter().date(from: "2026-12-20T12:00:00Z")!
+        let parsedFlat = try ClaudeCodeQuotaProvider.parse(jsonData: flatISO, now: refNow)
+        XCTAssertEqual(parsedFlat.status, .ok)
+        XCTAssertEqual(parsedFlat.creditsNote, "Extra 12/100")
+        let flatRings = parsedFlat.windowRings(displayPrefix: "Claude")
+        XCTAssertEqual(flatRings.map(\.title), ["Claude 5h", "Claude 周"])
+        XCTAssertEqual(Int(flatRings[0].remainingPercent ?? -1), 75)
+        XCTAssertEqual(Int(flatRings[1].remainingPercent ?? -1), 60) // min(60, 90)
+        XCTAssertEqual(flatRings[1].detailBuckets.count, 2)
+
+        // 4. Uninstalled Claude Code stays hidden (notInstalled -> 0 rings)
+        let missingURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nonexistent-\(UUID().uuidString).json")
+        let absentProvider = ClaudeCodeQuotaProvider(snapshotURL: missingURL, detectInstalledCLI: { false })
+        let absentSnap = await absentProvider.fetch(now: now)
+        XCTAssertEqual(absentSnap.status, .notInstalled)
+        XCTAssertFalse(absentSnap.isVisibleInUI)
+        XCTAssertTrue(absentSnap.windowRings(displayPrefix: "Claude").isEmpty)
+    }
+
     func testSystemMonitorSamplesRealHostMetrics() {
         let monitor = SystemMonitor()
         Thread.sleep(forTimeInterval: 0.15)

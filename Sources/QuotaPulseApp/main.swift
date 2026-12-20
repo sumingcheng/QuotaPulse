@@ -2,6 +2,19 @@ import AppKit
 import Foundation
 import QuotaPulseCore
 
+// Official Claude Code `statusLine` command bridge:
+// Reads official statusLine JSON from stdin, saves sanitized rate_limits to cache,
+// and prints a compact status string back to Claude Code.
+if CommandLine.arguments.contains("--claude-statusline") {
+    let stdinData = FileHandle.standardInput.readDataToEndOfFile()
+    if let line = try? ClaudeCodeQuotaProvider.ingestStatusLineStdin(stdinData) {
+        print(line)
+    } else {
+        print("QuotaPulse")
+    }
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--probe") {
     let semaphore = DispatchSemaphore(value: 0)
     Task.detached {
@@ -11,12 +24,13 @@ if CommandLine.arguments.contains("--probe") {
 
         async let agyFetch = AntigravityQuotaProvider().fetch()
         async let codexFetch = CodexQuotaProvider().fetch()
-        let (agy, codex) = await (agyFetch, codexFetch)
+        async let claudeFetch = ClaudeCodeQuotaProvider().fetch()
+        let (agy, codex, claude) = await (agyFetch, codexFetch, claudeFetch)
+        let providers = [agy, codex, claude]
 
         let summary = PulseFormatting.menuBarSummaryText(
             system: sys,
-            agy: agy,
-            codex: codex,
+            providers: providers,
             style: .standard,
             memoryUnit: .percent
         )
@@ -38,16 +52,13 @@ if CommandLine.arguments.contains("--probe") {
             sys.memory.pressure.label
         ))
 
-        print("AGY status: \(agy.status)")
-        for b in agy.buckets {
-            let reset = PulseFormatting.formatResetCountdown(to: b.resetAt) ?? "-"
-            print(String(format: "  - [%@] %@: %.0f%% (reset: %@)", b.group, b.label, b.remainingPercent, reset))
-        }
-
-        print("Codex status: \(codex.status) plan: \(codex.planBadge ?? "-")")
-        for b in codex.buckets {
-            let reset = PulseFormatting.formatResetCountdown(to: b.resetAt) ?? "-"
-            print(String(format: "  - [%@] %@: %.0f%% (reset: %@)", b.group, b.label, b.remainingPercent, reset))
+        for snap in providers {
+            let planText = snap.planBadge.map { " plan: \($0)" } ?? ""
+            print("\(snap.providerName) status: \(snap.status)\(planText)")
+            for b in snap.buckets {
+                let reset = PulseFormatting.formatResetCountdown(to: b.resetAt) ?? "-"
+                print(String(format: "  - [%@] %@: %.0f%% (reset: %@)", b.group, b.label, b.remainingPercent, reset))
+            }
         }
 
         semaphore.signal()

@@ -147,6 +147,7 @@ public enum QuotaProviderStatus: Sendable, Equatable {
     case idle
     case loading
     case ok
+    case notInstalled
     case unavailable(String)
     case error(String)
 }
@@ -196,9 +197,15 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
         return Int(minVal.rounded())
     }
 
+    /// True when this provider should be shown in the UI (hides providers that are not installed locally).
+    public var isVisibleInUI: Bool {
+        status != .notInstalled
+    }
+
     /// Builds one ring per active rolling window (e.g., `5h` and `周`).
     /// Windows that the provider does not enforce (e.g., Codex PRO without a 5h cap) are omitted automatically.
     public func windowRings(displayPrefix: String? = nil) -> [QuotaWindowRing] {
+        guard status != .notInstalled else { return [] }
         let prefix = displayPrefix ?? shortCode
 
         guard status == .ok, !buckets.isEmpty else {
