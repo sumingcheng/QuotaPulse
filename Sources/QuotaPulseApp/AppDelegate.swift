@@ -8,6 +8,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSViewToolTipOwner {
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
+    private var settingsController: SettingsWindowController?
     private var store: MonitorStore?
     private var wakeObserver: NSObjectProtocol?
     private var lastToolTipStyle: MenuBarStyle?
@@ -41,6 +42,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSV
 
         let store = MonitorStore()
         self.store = store
+        self.settingsController = SettingsWindowController(store: store) {
+            NSApp.terminate(nil)
+        }
 
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.autosaveName = "io.github.sumingcheng.QuotaPulse.statusItem"
@@ -56,7 +60,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSV
         store.onStatusBarNeedsUpdate = { [weak self] in
             self?.updateStatusBarTitle()
         }
+        store.onAppearanceNeedsUpdate = { [weak self] appearance in
+            self?.applyAppearance(appearance)
+        }
+        store.onLanguageDidChange = { [weak self] _ in
+            self?.settingsController?.updateTitle()
+        }
 
+        applyAppearance(store.appAppearance)
         updateStatusBarTitle()
         store.start()
 
@@ -80,10 +91,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSV
 
     func applicationWillTerminate(_ notification: Notification) {
         statusItem?.button?.removeAllToolTips()
+        settingsController?.close()
         store?.stop()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }
+    }
+
+    private func nsAppearance(for appearance: AppAppearance) -> NSAppearance? {
+        switch appearance {
+        case .system:
+            return nil
+        case .light:
+            return NSAppearance(named: .aqua)
+        case .dark:
+            return NSAppearance(named: .darkAqua)
+        }
+    }
+
+    private func applyAppearance(_ appearance: AppAppearance) {
+        let target = nsAppearance(for: appearance)
+        NSApp.appearance = target
+        popover?.appearance = target
+    }
+
+    private func openSettings() {
+        popover?.close()
+        settingsController?.show()
     }
 
     private func updateStatusBarTitle() {
@@ -186,6 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSV
             created.behavior = .transient
             created.animates = true
             created.delegate = self
+            created.appearance = nsAppearance(for: store.appAppearance)
             created.contentSize = PopoverView.preferredCollapsedSize(for: store)
 
             let hosting = NSHostingController(
@@ -193,6 +228,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSV
                     store: store,
                     onPreferredSizeChange: { [weak self] size in
                         self?.updatePopoverSize(size)
+                    },
+                    onOpenSettings: { [weak self] in
+                        self?.openSettings()
                     }
                 )
             )
@@ -245,6 +283,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSV
         let lang = store.resolvedLanguage
 
         let menu = NSMenu()
+
+        let settingsItem = NSMenuItem(
+            title: L10n.settingsMenuTitle(lang),
+            action: #selector(menuOpenSettings),
+            keyEquivalent: ","
+        )
+        settingsItem.target = self
+        settingsItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        menu.addItem(settingsItem)
+
+        menu.addItem(.separator())
 
         let styleSubmenu = NSMenu()
         for style in MenuBarStyle.allCases {
@@ -302,6 +351,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSV
         langParent.submenu = langSubmenu
         menu.addItem(langParent)
 
+        let appearanceSubmenu = NSMenu()
+        for option in AppAppearance.allCases {
+            let item = NSMenuItem(
+                title: L10n.appearanceOption(option, lang),
+                action: #selector(menuSelectAppearance(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = (store.appAppearance == option) ? .on : .off
+            appearanceSubmenu.addItem(item)
+        }
+        let appearanceParent = NSMenuItem(title: L10n.appearanceTitle(lang), action: nil, keyEquivalent: "")
+        appearanceParent.submenu = appearanceSubmenu
+        menu.addItem(appearanceParent)
+
         let loginTitle: String = (store.launchAtLoginStatus == .requiresApproval)
             ? L10n.launchAtLoginApprovalTitle(lang)
             : L10n.launchAtLoginTitle(lang)
@@ -332,6 +397,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSV
         statusItem?.menu = nil
     }
 
+    @objc private func menuOpenSettings() {
+        openSettings()
+    }
+
     @objc private func menuSelectStyle(_ sender: NSMenuItem) {
         guard let store, let raw = sender.representedObject as? String, let style = MenuBarStyle(rawValue: raw) else { return }
         store.menuBarStyle = style
@@ -350,6 +419,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSV
     @objc private func menuSelectLanguage(_ sender: NSMenuItem) {
         guard let store, let raw = sender.representedObject as? String, let lang = AppLanguage(rawValue: raw) else { return }
         store.appLanguage = lang
+    }
+
+    @objc private func menuSelectAppearance(_ sender: NSMenuItem) {
+        guard let store, let raw = sender.representedObject as? String, let appearance = AppAppearance(rawValue: raw) else { return }
+        store.appAppearance = appearance
     }
 
     @objc private func menuToggleLaunchAtLogin() {

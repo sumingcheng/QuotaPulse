@@ -4,6 +4,7 @@ import SwiftUI
 struct PopoverView: View {
     @ObservedObject var store: MonitorStore
     var onPreferredSizeChange: ((CGSize) -> Void)? = nil
+    var onOpenSettings: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var selectedRing: RingSelection?
@@ -81,7 +82,9 @@ struct PopoverView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     ringsRow(sections: sections, asOf: now)
                         .frame(width: rowWidth - 24)
+                        .padding(.trailing, 4)
                 }
+                .padding(.trailing, 18)
             } else {
                 ringsRow(sections: sections, asOf: now)
             }
@@ -95,6 +98,13 @@ struct PopoverView: View {
         .padding(.vertical, 12)
         .frame(width: width, alignment: .top)
         .fixedSize(horizontal: false, vertical: true)
+        .overlay(alignment: .topTrailing) {
+            PopoverSettingsButton(tooltip: L10n.settingsTooltip(lang)) {
+                onOpenSettings?()
+            }
+            .padding(.top, 5)
+            .padding(.trailing, 6)
+        }
         .background(
             GeometryReader { geo in
                 Color.clear.preference(key: PopoverContentSizeKey.self, value: geo.size)
@@ -174,7 +184,7 @@ struct PopoverView: View {
 
     private var hairlineDivider: some View {
         Rectangle()
-            .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08))
+            .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.11))
             .frame(width: 0.5, height: 38)
             .padding(.bottom, 16)
             .padding(.horizontal, 4)
@@ -202,7 +212,7 @@ struct PopoverView: View {
                     Text(L10n.cpuUserSys(user: c.userPercent, sys: c.systemPercent, lang))
                     Spacer()
                     Text(L10n.cpuLoad(avg1m: c.loadAvg1m, avg5m: c.loadAvg5m, lang))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(drawerMutedTextColor)
                 }
                 .font(.system(size: 10).monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -270,7 +280,7 @@ struct PopoverView: View {
                         if let reset = PulseFormatting.formatResetCountdown(to: b.resetAt, from: now, language: lang) {
                             Text(L10n.resetPrefix(reset, lang))
                                 .font(.system(size: 9.5).monospacedDigit())
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(drawerMutedTextColor)
                         }
                         Text("\(Int(b.remainingPercent.rounded()))%")
                             .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
@@ -281,7 +291,7 @@ struct PopoverView: View {
                 if let credits = snapshot.credits {
                     Text(L10n.creditsLabel(credits, lang))
                         .font(.system(size: 9.5))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(drawerMutedTextColor)
                 }
             }
 
@@ -297,7 +307,7 @@ struct PopoverView: View {
         case .idle, .loading:
             Text(L10n.loadingProvider(snapshot.shortCode, lang))
                 .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(drawerMutedTextColor)
 
         case .notInstalled:
             EmptyView()
@@ -310,7 +320,11 @@ struct PopoverView: View {
         case .error(let reason):
             Text(L10n.statusReason(reason, lang))
                 .font(.system(size: 10))
-                .foregroundStyle(.orange)
+                .foregroundStyle(
+                    colorScheme == .dark
+                        ? Color(nsColor: .systemOrange)
+                        : Color(red: 0.74, green: 0.39, blue: 0.0)
+                )
         }
     }
 
@@ -382,9 +396,21 @@ struct PopoverView: View {
 
     private func quotaTextColor(_ pct: Double) -> Color {
         let rounded = Int(pct.rounded())
-        if rounded <= 10 { return Color(nsColor: .systemRed) }
-        if rounded <= 25 { return Color(nsColor: .systemOrange) }
+        if rounded <= 10 {
+            return colorScheme == .dark
+                ? Color(nsColor: .systemRed)
+                : Color(red: 0.78, green: 0.14, blue: 0.16)
+        }
+        if rounded <= 25 {
+            return colorScheme == .dark
+                ? Color(nsColor: .systemOrange)
+                : Color(red: 0.74, green: 0.39, blue: 0.0)
+        }
         return .primary
+    }
+
+    private var drawerMutedTextColor: Color {
+        colorScheme == .dark ? Color.primary.opacity(0.52) : Color.primary.opacity(0.55)
     }
 
     private func pressureColor(_ pressure: MemoryPressureLevel) -> Color {
@@ -398,11 +424,11 @@ struct PopoverView: View {
     private var glassDrawerBackground: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         return shape
-            .fill(colorScheme == .dark ? Color.white.opacity(0.065) : Color.white.opacity(0.68))
+            .fill(colorScheme == .dark ? Color.white.opacity(0.065) : Color.white.opacity(0.76))
             .overlay(
                 shape.strokeBorder(
-                    colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.07),
-                    lineWidth: 0.6
+                    colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.09),
+                    lineWidth: 0.65
                 )
             )
     }
@@ -432,14 +458,14 @@ private struct RingGaugeTile: View {
                     Circle()
                         .fill(
                             isSelected
-                                ? tint.opacity(0.12)
-                                : (isHovering ? Color.primary.opacity(0.05) : Color.clear)
+                                ? tint.opacity(colorScheme == .dark ? 0.14 : 0.11)
+                                : (isHovering ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.05) : Color.clear)
                         )
                         .frame(width: ringSize + 6, height: ringSize + 6)
 
                     Circle()
                         .stroke(
-                            Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.08),
+                            Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10),
                             lineWidth: lineWidth
                         )
                         .frame(width: ringSize, height: ringSize)
@@ -473,7 +499,11 @@ private struct RingGaugeTile: View {
 
                     Text(subtitle)
                         .font(.system(size: 8.5, weight: .regular).monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(
+                            colorScheme == .dark
+                                ? Color.primary.opacity(0.46)
+                                : Color.primary.opacity(0.52)
+                        )
                         .lineLimit(1)
                 }
             }
@@ -489,6 +519,45 @@ private struct RingGaugeTile: View {
 
     private var clampedProgress: CGFloat {
         CGFloat(min(1.0, max(0.0, progress)))
+    }
+}
+
+private struct PopoverSettingsButton: View {
+    let tooltip: String
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "gearshape")
+                .font(.system(size: 10.5, weight: .regular))
+                .foregroundStyle(
+                    isHovering
+                        ? Color.primary.opacity(colorScheme == .dark ? 0.90 : 0.84)
+                        : Color.primary.opacity(colorScheme == .dark ? 0.40 : 0.38)
+                )
+                .frame(width: 19, height: 19)
+                .background(
+                    Circle()
+                        .fill(
+                            isHovering
+                                ? Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.08)
+                                : Color.clear
+                        )
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(",", modifiers: .command)
+        .help(tooltip)
+        .accessibilityLabel(tooltip)
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.12)) {
+                isHovering = hovering
+            }
+        }
     }
 }
 

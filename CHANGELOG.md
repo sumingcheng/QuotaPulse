@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-20
+
+### Added
+- **Native macOS Settings Window**: Added an Apple System Settings–style grouped-card preferences window (`SettingsWindowController` + `SettingsView`) organized into **General** (Launch at Login with `.requiresApproval` inline banner and direct System Settings link, Language, Appearance), **Menu Bar** (Menu Bar Style with live subtitle, Memory Display Unit), **Quota Polling** (Refresh Interval, live provider status rows for `agy`, `codex`, and `claude` with plan badge and setup hints, last-updated timestamp, and **Refresh Now**), and an **About** footer showing app version and **Quit**. Releases its SwiftUI `NSHostingController` on close to preserve minimal idle memory.
+- **Appearance Theme Switching (`System` / `Light` / `Dark`)**: Added live theme switching (`AppAppearance`: `System` / `Light` / `Dark`, localized as `跟随系统` / `浅色` / `深色`) persisted in `UserDefaults`, accessible from both the Settings window and the right-click context menu, and synchronized live across both `NSApp.appearance` and `NSPopover.appearance`.
+- **Keyboard Shortcuts (`⌘,` & `⌘W`) & Popover Settings Entry**:
+  - Added a subtle top-right gear button (`gearshape`) inside the ring popover to open Settings directly (closing the popover cleanly before presenting Settings) alongside **Settings… (`⌘,`)** in the right-click menu.
+  - Added `⌘,` support from the popover (silently consumed when Settings is already key) and reliable `⌘W` window closing in `SettingsWindow` even in `LSUIElement` accessory mode and when Caps Lock is active.
+- **Settings Preview Renderer (`--render-settings-preview`)**: Added 2× Retina Settings window preview generation across Dark/Light × EN/ZH themes (`assets/settings_{dark,light}_{en,zh}.png`).
+
+### Changed
+- **Light Mode Contrast & Accessibility Polish**: Tuned Light Mode semantic status pill text colors, grouped card borders/shadows, subtle tags, and popover gear contrast (plus trailing horizontal-scroll clearance for 9+ rings), and added localized `.accessibilityLabel` annotations across all hidden-label Settings controls (`Toggle` and `Picker`s).
+- **Mutually Exclusive CLI Flag Parsing**: Replaced ad-hoc `CommandLine.arguments` checks with `LaunchMode.parse(arguments:)`, enforcing mutual exclusion across `--probe`, `--claude-statusline`, `--render-preview`, and `--render-settings-preview` while cleanly ignoring macOS GUI launch flags (covered by expanded unit tests, 33 total tests).
+
+### Fixed
+- **Status Bar Tooltip Detachment**: Switched `NSStatusBarButton` hover tooltips to a lazy `NSViewToolTipOwner` tracking rect (`statusItem.autosaveName` + pointer bounds check) so background timer ticks never trigger AppKit's `NSToolTipManager` floating/cursor-following tooltip bug.
+- **Launch at Login State Sync & `.requiresApproval` Edge Cases**: Verified post-sync `SMAppService.mainApp.status` against toggle intent, kept the Settings switch ON in `.requiresApproval` so users can cleanly unregister without leaving Settings, and automatically cleared error notices when status settles to `.enabled` or `.notRegistered`.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added
@@ -88,7 +106,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - One-shot `--probe` diagnostic CLI mode.
   - `scripts/build_and_install.sh` for local install and `scripts/package_dmg.sh` for building compressed Apple Silicon `.dmg` installers (~1.8 MB) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/sumingcheng/QuotaPulse/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/sumingcheng/QuotaPulse/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/sumingcheng/QuotaPulse/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/sumingcheng/QuotaPulse/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/sumingcheng/QuotaPulse/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/sumingcheng/QuotaPulse/compare/v0.2.0...v0.3.0

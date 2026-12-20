@@ -42,10 +42,25 @@ private func sanitizeProbeField(_ raw: String, maxLength: Int = 64) -> String {
     return out
 }
 
-// Official Claude Code `statusLine` command bridge:
-// Reads official statusLine JSON from stdin (capped at 1 MiB), saves sanitized rate_limits to cache,
-// and prints a compact status string back to Claude Code.
-if CommandLine.arguments.contains("--claude-statusline") {
+@MainActor
+func launchApp() {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    withExtendedLifetime(delegate) {
+        app.run()
+    }
+}
+
+switch LaunchMode.parse(arguments: CommandLine.arguments) {
+case .failure(let err):
+    fputs("\(err.usageMessage)\n", stderr)
+    exit(1)
+
+case .success(.claudeStatusLine):
+    // Official Claude Code `statusLine` command bridge:
+    // Reads official statusLine JSON from stdin (capped at 1 MiB), saves sanitized rate_limits to cache,
+    // and prints a compact status string back to Claude Code.
     if let stdinData = readBoundedStdin(maxBytes: CLIResolver.defaultMaxStdoutBytes),
        let line = try? ClaudeCodeQuotaProvider.ingestStatusLineStdin(stdinData) {
         print(line)
@@ -53,9 +68,8 @@ if CommandLine.arguments.contains("--claude-statusline") {
         print("QuotaPulse")
     }
     exit(0)
-}
 
-if CommandLine.arguments.contains("--probe") {
+case .success(.probe):
     let semaphore = DispatchSemaphore(value: 0)
     Task.detached {
         let monitor = SystemMonitor()
@@ -125,18 +139,8 @@ if CommandLine.arguments.contains("--probe") {
     }
     semaphore.wait()
     exit(0)
-}
 
-if let idx = CommandLine.arguments.firstIndex(of: "--render-preview") {
-    guard idx + 1 < CommandLine.arguments.count else {
-        fputs("Usage: QuotaPulse --render-preview <output-dir>\n", stderr)
-        exit(1)
-    }
-    let rawPath = CommandLine.arguments[idx + 1]
-    guard !rawPath.isEmpty, !rawPath.hasPrefix("-") else {
-        fputs("Usage: QuotaPulse --render-preview <output-dir>\n", stderr)
-        exit(1)
-    }
+case .success(.renderPreview(let rawPath)):
     let outDir = URL(fileURLWithPath: rawPath)
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
@@ -150,16 +154,22 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-preview") {
         }
     }
     app.run()
-}
 
-@MainActor
-func launchApp() {
+case .success(.renderSettingsPreview(let rawPath)):
+    let outDir = URL(fileURLWithPath: rawPath)
     let app = NSApplication.shared
-    let delegate = AppDelegate()
-    app.delegate = delegate
-    withExtendedLifetime(delegate) {
-        app.run()
+    app.setActivationPolicy(.prohibited)
+    Task { @MainActor in
+        do {
+            try await PreviewRenderer.renderSettingsShowcase(to: outDir)
+            exit(0)
+        } catch {
+            fputs("Settings preview render error: \(error)\n", stderr)
+            exit(1)
+        }
     }
-}
+    app.run()
 
-launchApp()
+case .success(.gui):
+    launchApp()
+}

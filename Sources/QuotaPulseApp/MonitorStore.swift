@@ -13,7 +13,8 @@ final class MonitorStore: ObservableObject {
         shortCode: "CLD",
         status: .notInstalled
     )
-    private(set) var launchAtLoginStatus: SMAppService.Status = .notRegistered
+    @Published private(set) var launchAtLoginStatus: SMAppService.Status = .notRegistered
+    @Published private(set) var isRefreshingQuotas: Bool = false
 
     @Published var menuBarStyle: MenuBarStyle {
         didSet {
@@ -53,6 +54,17 @@ final class MonitorStore: ObservableObject {
                 UserDefaults.standard.set(appLanguage.rawValue, forKey: Keys.appLanguage)
             }
             notifyStatusBar()
+            onLanguageDidChange?(resolvedLanguage)
+        }
+    }
+
+    @Published var appAppearance: AppAppearance {
+        didSet {
+            guard oldValue != appAppearance else { return }
+            if persistPreferences {
+                UserDefaults.standard.set(appAppearance.rawValue, forKey: Keys.appAppearance)
+            }
+            onAppearanceNeedsUpdate?(appAppearance)
         }
     }
 
@@ -61,12 +73,15 @@ final class MonitorStore: ObservableObject {
     }
 
     var onStatusBarNeedsUpdate: (() -> Void)?
+    var onAppearanceNeedsUpdate: ((AppAppearance) -> Void)?
+    var onLanguageDidChange: ((ResolvedLanguage) -> Void)?
 
     private enum Keys {
         static let menuBarStyle = "quotapulse.menuBarStyle"
         static let memoryUnit = "quotapulse.memoryUnit"
         static let quotaInterval = "quotapulse.quotaInterval"
         static let appLanguage = "quotapulse.appLanguage"
+        static let appAppearance = "quotapulse.appAppearance"
     }
 
     private let persistPreferences: Bool
@@ -76,7 +91,6 @@ final class MonitorStore: ObservableObject {
     private let claudeProvider = ClaudeCodeQuotaProvider()
 
     private var isRunning: Bool = false
-    private var isRefreshingQuotas: Bool = false
     private var refreshGeneration: UInt64 = 0
     private var systemTimer: DispatchSourceTimer?
     private var quotaTimer: DispatchSourceTimer?
@@ -114,6 +128,13 @@ final class MonitorStore: ObservableObject {
             self.appLanguage = parsed
         } else {
             self.appLanguage = .system
+        }
+
+        if let rawAppearance = defaults.string(forKey: Keys.appAppearance),
+           let parsed = AppAppearance(rawValue: rawAppearance) {
+            self.appAppearance = parsed
+        } else {
+            self.appAppearance = .system
         }
 
         syncLaunchAtLoginState()
@@ -228,6 +249,54 @@ final class MonitorStore: ObservableObject {
         launchAtLoginStatus = SMAppService.mainApp.status
     }
 
+    /// Sets Launch at Login explicitly for Toggle controls in Settings.
+    /// Returns `true` on success, `false` if macOS rejected registration/unregistration.
+    @discardableResult
+    func setLaunchAtLogin(_ enabled: Bool) -> Bool {
+        syncLaunchAtLoginState()
+        if enabled {
+            switch launchAtLoginStatus {
+            case .enabled:
+                return true
+            case .requiresApproval:
+                SMAppService.openSystemSettingsLoginItems()
+                return true
+            case .notRegistered, .notFound:
+                do {
+                    try SMAppService.mainApp.register()
+                    syncLaunchAtLoginState()
+                    if launchAtLoginStatus == .requiresApproval {
+                        SMAppService.openSystemSettingsLoginItems()
+                    }
+                    return launchAtLoginStatus == .enabled || launchAtLoginStatus == .requiresApproval
+                } catch {
+                    syncLaunchAtLoginState()
+                    return false
+                }
+            @unknown default:
+                syncLaunchAtLoginState()
+                return false
+            }
+        } else {
+            switch launchAtLoginStatus {
+            case .notRegistered, .notFound:
+                return true
+            case .enabled, .requiresApproval:
+                do {
+                    try SMAppService.mainApp.unregister()
+                    syncLaunchAtLoginState()
+                    return launchAtLoginStatus != .enabled && launchAtLoginStatus != .requiresApproval
+                } catch {
+                    syncLaunchAtLoginState()
+                    return false
+                }
+            @unknown default:
+                syncLaunchAtLoginState()
+                return false
+            }
+        }
+    }
+
     /// Toggles Launch at Login and returns `true` on success, `false` if macOS rejected registration.
     /// If the service requires user approval in System Settings, opens Login Items directly.
     @discardableResult
@@ -238,26 +307,9 @@ final class MonitorStore: ObservableObject {
             SMAppService.openSystemSettingsLoginItems()
             return true
         case .enabled:
-            do {
-                try SMAppService.mainApp.unregister()
-                syncLaunchAtLoginState()
-                return true
-            } catch {
-                syncLaunchAtLoginState()
-                return false
-            }
+            return setLaunchAtLogin(false)
         case .notRegistered, .notFound:
-            do {
-                try SMAppService.mainApp.register()
-                syncLaunchAtLoginState()
-                if launchAtLoginStatus == .requiresApproval {
-                    SMAppService.openSystemSettingsLoginItems()
-                }
-                return true
-            } catch {
-                syncLaunchAtLoginState()
-                return false
-            }
+            return setLaunchAtLogin(true)
         @unknown default:
             syncLaunchAtLoginState()
             return false

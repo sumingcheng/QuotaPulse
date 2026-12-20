@@ -625,4 +625,125 @@ final class ParserAndMetricsTests: XCTestCase {
         XCTAssertEqual(rings.count, 2)
         XCTAssertEqual(Set(rings.map(\.id)).count, 2)
     }
+
+    func testAppAppearanceRawValuesAndSettingsLocalization() {
+        XCTAssertEqual(AppAppearance.allCases, [.system, .light, .dark])
+        XCTAssertEqual(AppAppearance.system.rawValue, "system")
+        XCTAssertEqual(AppAppearance.light.rawValue, "light")
+        XCTAssertEqual(AppAppearance.dark.rawValue, "dark")
+        XCTAssertEqual(AppAppearance.system.id, "system")
+        XCTAssertEqual(AppAppearance(rawValue: "system"), .system)
+        XCTAssertEqual(AppAppearance(rawValue: "light"), .light)
+        XCTAssertEqual(AppAppearance(rawValue: "dark"), .dark)
+        XCTAssertNil(AppAppearance(rawValue: "sepia"))
+
+        // Appearance labels (EN & ZH)
+        XCTAssertEqual(L10n.appearanceTitle(.english), "Appearance")
+        XCTAssertEqual(L10n.appearanceTitle(.chinese), "外观主题")
+        XCTAssertEqual(L10n.appearanceOption(.system, .english), "System")
+        XCTAssertEqual(L10n.appearanceOption(.light, .english), "Light")
+        XCTAssertEqual(L10n.appearanceOption(.dark, .english), "Dark")
+        XCTAssertEqual(L10n.appearanceOption(.system, .chinese), "跟随系统")
+        XCTAssertEqual(L10n.appearanceOption(.light, .chinese), "浅色")
+        XCTAssertEqual(L10n.appearanceOption(.dark, .chinese), "深色")
+
+        // Settings entry points, window title, and sections (EN & ZH)
+        XCTAssertEqual(L10n.settingsMenuTitle(.english), "Settings…")
+        XCTAssertEqual(L10n.settingsMenuTitle(.chinese), "设置…")
+        XCTAssertEqual(L10n.settingsTooltip(.english), "Settings")
+        XCTAssertEqual(L10n.settingsTooltip(.chinese), "设置")
+        XCTAssertEqual(L10n.settingsWindowTitle(.english), "QuotaPulse Settings")
+        XCTAssertEqual(L10n.settingsWindowTitle(.chinese), "QuotaPulse 设置")
+        XCTAssertEqual(L10n.settingsSectionGeneral(.english), "General")
+        XCTAssertEqual(L10n.settingsSectionGeneral(.chinese), "常规")
+        XCTAssertEqual(L10n.settingsSectionMenuBar(.english), "Menu Bar")
+        XCTAssertEqual(L10n.settingsSectionMenuBar(.chinese), "菜单栏")
+        XCTAssertEqual(L10n.settingsSectionPolling(.english), "Quota Polling")
+        XCTAssertEqual(L10n.settingsSectionPolling(.chinese), "额度查询与刷新")
+
+        // Menu Bar style subtitles & interval labels
+        for style in MenuBarStyle.allCases {
+            XCTAssertFalse(L10n.menuBarStyleSubtitle(style, .english).isEmpty)
+            XCTAssertFalse(L10n.menuBarStyleSubtitle(style, .chinese).isEmpty)
+        }
+        XCTAssertEqual(L10n.memoryUnitTitle(.english), "Memory Display Unit")
+        XCTAssertEqual(L10n.memoryUnitTitle(.chinese), "内存显示单位")
+        XCTAssertEqual(L10n.refreshIntervalSettingsTitle(.english), "Refresh Interval")
+        XCTAssertEqual(L10n.refreshIntervalSettingsTitle(.chinese), "自动刷新频率")
+        XCTAssertEqual(L10n.refreshIntervalShort(.oneMinute, .english), "1 min")
+        XCTAssertEqual(L10n.refreshIntervalShort(.threeMinutes, .chinese), "3 分钟")
+        XCTAssertEqual(L10n.refreshIntervalShort(.tenMinutes, .chinese), "10 分钟")
+
+        // Provider status labels & footer strings
+        XCTAssertEqual(L10n.providersTitle(.english), "Providers")
+        XCTAssertEqual(L10n.providersTitle(.chinese), "AI 数据源状态")
+        XCTAssertEqual(L10n.providerStatusConnected(.english), "Connected")
+        XCTAssertEqual(L10n.providerStatusConnected(.chinese), "已连接")
+        XCTAssertEqual(L10n.providerStatusSetup(.english), "Setup")
+        XCTAssertEqual(L10n.providerStatusSetup(.chinese), "待配置")
+        XCTAssertEqual(L10n.providerStatusNotInstalled(.english), "Not Installed")
+        XCTAssertEqual(L10n.providerStatusNotInstalled(.chinese), "未安装")
+        XCTAssertEqual(L10n.providerStatusError(.english), "Error")
+        XCTAssertEqual(L10n.providerStatusError(.chinese), "异常")
+        XCTAssertEqual(L10n.refreshNowTitle(.english), "Refresh Now")
+        XCTAssertEqual(L10n.refreshNowTitle(.chinese), "立即刷新")
+        XCTAssertEqual(L10n.lastUpdatedLabel("Just now", .english), "Last updated: Just now")
+        XCTAssertEqual(L10n.lastUpdatedLabel("刚刚", .chinese), "上次更新：刚刚")
+        XCTAssertTrue(L10n.aboutSubtitle(.english).contains("MIT"))
+        XCTAssertTrue(L10n.aboutSubtitle(.chinese).contains("MIT"))
+        XCTAssertTrue(L10n.launchAtLoginErrorAlertBody(.english).contains("manage"))
+        XCTAssertTrue(L10n.launchAtLoginErrorAlertBody(.chinese).contains("管理"))
+    }
+
+    func testLaunchModeParsingAndMutualExclusion() {
+        XCTAssertEqual(LaunchMode.parse(arguments: ["QuotaPulse"]), .success(.gui))
+        XCTAssertEqual(LaunchMode.parse(arguments: ["QuotaPulse", "-psn_0_12345"]), .success(.gui))
+        XCTAssertEqual(LaunchMode.parse(arguments: ["QuotaPulse", "--show-popover"]), .success(.gui))
+        XCTAssertEqual(LaunchMode.parse(arguments: ["QuotaPulse", "--probe"]), .success(.probe))
+        XCTAssertEqual(LaunchMode.parse(arguments: ["QuotaPulse", "--claude-statusline"]), .success(.claudeStatusLine))
+        XCTAssertEqual(
+            LaunchMode.parse(arguments: ["QuotaPulse", "--render-preview", "/tmp/out"]),
+            .success(.renderPreview(outputDir: "/tmp/out"))
+        )
+        XCTAssertEqual(
+            LaunchMode.parse(arguments: ["QuotaPulse", "--render-settings-preview", "/tmp/out"]),
+            .success(.renderSettingsPreview(outputDir: "/tmp/out"))
+        )
+
+        // Missing or invalid output dir
+        XCTAssertEqual(
+            LaunchMode.parse(arguments: ["QuotaPulse", "--render-preview"]),
+            .failure(.missingOutputDir(flag: "--render-preview"))
+        )
+        XCTAssertEqual(
+            LaunchMode.parse(arguments: ["QuotaPulse", "--render-settings-preview"]),
+            .failure(.missingOutputDir(flag: "--render-settings-preview"))
+        )
+        XCTAssertEqual(
+            LaunchMode.parse(arguments: ["QuotaPulse", "--render-settings-preview", ""]),
+            .failure(.missingOutputDir(flag: "--render-settings-preview"))
+        )
+        XCTAssertEqual(
+            LaunchMode.parse(arguments: ["QuotaPulse", "--render-settings-preview", "-bad"]),
+            .failure(.missingOutputDir(flag: "--render-settings-preview"))
+        )
+
+        // Conflicting mode combinations must fail cleanly with usage
+        XCTAssertEqual(
+            LaunchMode.parse(arguments: ["QuotaPulse", "--render-settings-preview", "--probe"]),
+            .failure(.conflictingModes)
+        )
+        XCTAssertEqual(
+            LaunchMode.parse(arguments: ["QuotaPulse", "--probe", "--render-preview", "/tmp/out"]),
+            .failure(.conflictingModes)
+        )
+        XCTAssertEqual(
+            LaunchMode.parse(arguments: ["QuotaPulse", "--render-preview", "/tmp/a", "--render-settings-preview", "/tmp/b"]),
+            .failure(.conflictingModes)
+        )
+        XCTAssertEqual(
+            LaunchMode.parse(arguments: ["QuotaPulse", "--claude-statusline", "--probe"]),
+            .failure(.conflictingModes)
+        )
+    }
 }

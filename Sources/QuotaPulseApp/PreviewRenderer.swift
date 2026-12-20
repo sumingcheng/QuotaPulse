@@ -3,8 +3,8 @@ import Foundation
 import QuotaPulseCore
 import SwiftUI
 
-/// Renders pixel-accurate 2x Retina previews of the real AppKit StatusBarRenderer
-/// and SwiftUI PopoverView using live local telemetry (both Dark and Light macOS themes).
+/// Renders pixel-accurate 2x Retina previews of the real AppKit StatusBarRenderer,
+/// SwiftUI PopoverView, and native SettingsView using live local telemetry (both Dark and Light macOS themes).
 @MainActor
 enum PreviewRenderer {
     enum RenderError: Error {
@@ -88,6 +88,264 @@ enum PreviewRenderer {
         ).write(to: outputDir.appendingPathComponent("preview_zh_light.png"))
 
         print("Rendered EN + ZH live previews in \(outputDir.path) (size: \(Int(darkEnPopover.size.width))x\(Int(darkEnPopover.size.height))pt)")
+    }
+
+    static func renderSettingsShowcase(to outputDir: URL) async throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
+
+        async let agyFetch = AntigravityQuotaProvider().fetch()
+        async let codexFetch = CodexQuotaProvider().fetch()
+        async let claudeFetch = ClaudeCodeQuotaProvider().fetch()
+        let (agy, codex, claude) = await (agyFetch, codexFetch, claudeFetch)
+
+        let store = MonitorStore(persistPreferences: false)
+        store.menuBarStyle = .icon
+        store.memoryUnit = .percent
+        store.quotaInterval = .threeMinutes
+        store.appAppearance = .system
+        store.applyPreviewData(
+            system: .empty,
+            agy: agy,
+            codex: codex,
+            claude: claude
+        )
+
+        guard let darkAppearance = NSAppearance(named: .darkAqua),
+              let lightAppearance = NSAppearance(named: .aqua) else {
+            throw RenderError.appearanceUnavailable
+        }
+
+        let previousAppAppearance = NSApp.appearance
+        defer { NSApp.appearance = previousAppAppearance }
+
+        let targets: [(AppLanguage, NSAppearance, Bool, String)] = [
+            (.chinese, darkAppearance, true, "settings_dark_zh.png"),
+            (.chinese, lightAppearance, false, "settings_light_zh.png"),
+            (.english, darkAppearance, true, "settings_dark_en.png"),
+            (.english, lightAppearance, false, "settings_light_en.png")
+        ]
+
+        var lastSize = NSSize.zero
+        for (langOption, appearance, isDark, filename) in targets {
+            store.appLanguage = langOption
+            NSApp.appearance = appearance
+            let contentBitmap = try renderSettingsView(store: store, appearance: appearance)
+            lastSize = contentBitmap.size
+            let png = try composeSettingsShowcasePNG(
+                contentBitmap: contentBitmap,
+                title: L10n.settingsWindowTitle(langOption.resolved()),
+                appearance: appearance,
+                isDark: isDark
+            )
+            try png.write(to: outputDir.appendingPathComponent(filename))
+        }
+
+        print("Rendered 4 Settings previews (Dark/Light x ZH/EN) in \(outputDir.path) (content: \(Int(lastSize.width))x\(Int(lastSize.height))pt)")
+    }
+
+    private static func renderSettingsView(store: MonitorStore, appearance: NSAppearance) throws -> NSBitmapImageRep {
+        let isDark = (appearance.name == .darkAqua)
+        let root = SettingsView(store: store)
+            .environment(\.colorScheme, isDark ? .dark : .light)
+        let hosting = NSHostingView(rootView: root)
+        hosting.appearance = appearance
+
+        let fitting = hosting.fittingSize
+        let size = NSSize(width: SettingsView.preferredWidth, height: ceil(max(360, fitting.height)))
+        hosting.frame = NSRect(origin: .zero, size: size)
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = appearance
+        window.backgroundColor = .windowBackgroundColor
+        window.isOpaque = true
+        window.contentView = hosting
+
+        appearance.performAsCurrentDrawingAppearance {
+            hosting.layoutSubtreeIfNeeded()
+            hosting.displayIfNeeded()
+        }
+
+        let scale: CGFloat = 2.0
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width * scale),
+            pixelsHigh: Int(size.height * scale),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            throw RenderError.bitmapAllocationFailed
+        }
+        rep.size = size
+        appearance.performAsCurrentDrawingAppearance {
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        }
+        return rep
+    }
+
+    private static func composeSettingsShowcasePNG(
+        contentBitmap: NSBitmapImageRep,
+        title: String,
+        appearance: NSAppearance,
+        isDark: Bool
+    ) throws -> Data {
+        let contentSize = contentBitmap.size
+        let titleBarH: CGFloat = 30
+        let winW = contentSize.width
+        let winH = titleBarH + contentSize.height
+        let marginX: CGFloat = 42
+        let marginTop: CGFloat = 32
+        let marginBottom: CGFloat = 38
+        let canvasW = winW + marginX * 2
+        let canvasH = winH + marginTop + marginBottom
+        let scale: CGFloat = 2.0
+
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(canvasW * scale),
+            pixelsHigh: Int(canvasH * scale),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            throw RenderError.bitmapAllocationFailed
+        }
+        rep.size = NSSize(width: canvasW, height: canvasH)
+
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else {
+            throw RenderError.graphicsContextFailed
+        }
+        NSGraphicsContext.current = ctx
+
+        appearance.performAsCurrentDrawingAppearance {
+            let cg = ctx.cgContext
+            let cs = CGColorSpaceCreateDeviceRGB()
+
+            // Refined Apple Sequoia-inspired wallpaper backdrop
+            let bgColors: CFArray = isDark
+                ? [
+                    CGColor(red: 0.08, green: 0.11, blue: 0.18, alpha: 1.0),
+                    CGColor(red: 0.05, green: 0.06, blue: 0.11, alpha: 1.0)
+                ] as CFArray
+                : [
+                    CGColor(red: 0.86, green: 0.90, blue: 0.96, alpha: 1.0),
+                    CGColor(red: 0.78, green: 0.84, blue: 0.92, alpha: 1.0)
+                ] as CFArray
+            if let grad = CGGradient(colorsSpace: cs, colors: bgColors, locations: [0.0, 1.0]) {
+                cg.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: 0, y: canvasH),
+                    end: CGPoint(x: canvasW, y: 0),
+                    options: []
+                )
+            }
+
+            let winRect = NSRect(x: marginX, y: marginBottom, width: winW, height: winH)
+            let winPath = NSBezierPath(roundedRect: winRect, xRadius: 12, yRadius: 12)
+            let winFill = NSColor.windowBackgroundColor
+
+            // Elevation window shadow
+            cg.saveGState()
+            cg.setShadow(
+                offset: CGSize(width: 0, height: -12),
+                blur: 32,
+                color: CGColor(gray: 0, alpha: isDark ? 0.56 : 0.24)
+            )
+            winFill.setFill()
+            winPath.fill()
+            cg.restoreGState()
+
+            // Clip contents to rounded window frame
+            cg.saveGState()
+            winPath.addClip()
+
+            // Native titlebar fill (matches NSWindow unified titlebar surface)
+            let titleBarRect = NSRect(x: winRect.minX, y: winRect.maxY - titleBarH, width: winW, height: titleBarH)
+            winFill.setFill()
+            titleBarRect.fill()
+
+            // Subtle titlebar top sheen
+            let titleOverlay = isDark
+                ? NSColor.white.withAlphaComponent(0.035)
+                : NSColor.white.withAlphaComponent(0.32)
+            titleOverlay.setFill()
+            titleBarRect.fill(using: .sourceOver)
+
+            // Traffic light window controls (Red / Yellow / Green)
+            let dotSpecs: [(CGFloat, NSColor, NSColor)] = [
+                (0, NSColor(calibratedRed: 1.0, green: 0.373, blue: 0.341, alpha: 1.0), NSColor(calibratedRed: 0.88, green: 0.27, blue: 0.24, alpha: 1.0)),
+                (20, NSColor(calibratedRed: 0.996, green: 0.737, blue: 0.180, alpha: 1.0), NSColor(calibratedRed: 0.87, green: 0.62, blue: 0.11, alpha: 1.0)),
+                (40, NSColor(calibratedRed: 0.157, green: 0.784, blue: 0.251, alpha: 1.0), NSColor(calibratedRed: 0.11, green: 0.66, blue: 0.19, alpha: 1.0))
+            ]
+            let dotDiameter: CGFloat = 12
+            let dotStartX = winRect.minX + 14
+            let dotY = titleBarRect.midY - dotDiameter / 2.0
+            for (offset, fill, stroke) in dotSpecs {
+                let dRect = NSRect(x: dotStartX + offset, y: dotY, width: dotDiameter, height: dotDiameter)
+                let dPath = NSBezierPath(ovalIn: dRect)
+                fill.setFill()
+                dPath.fill()
+                stroke.setStroke()
+                dPath.lineWidth = 0.5
+                dPath.stroke()
+            }
+
+            // Centered macOS window title
+            let titleAttr = NSAttributedString(
+                string: title,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+                    .foregroundColor: NSColor.labelColor.withAlphaComponent(isDark ? 0.88 : 0.84)
+                ]
+            )
+            let titleSize = titleAttr.size()
+            titleAttr.draw(at: NSPoint(
+                x: winRect.midX - titleSize.width / 2.0,
+                y: titleBarRect.midY - titleSize.height / 2.0
+            ))
+
+            // Hairline separator beneath titlebar (native macOS dark shadow line in Dark Mode)
+            let sepColor = isDark
+                ? NSColor.black.withAlphaComponent(0.36)
+                : NSColor.black.withAlphaComponent(0.09)
+            sepColor.setFill()
+            NSRect(x: winRect.minX, y: titleBarRect.minY, width: winW, height: 0.75).fill(using: .sourceOver)
+
+            // Real SwiftUI SettingsView bitmap
+            let contentRect = NSRect(x: winRect.minX, y: winRect.minY, width: contentSize.width, height: contentSize.height)
+            contentBitmap.draw(in: contentRect)
+
+            cg.restoreGState()
+
+            // Crisp macOS window rim border
+            let rimColor = isDark
+                ? NSColor.white.withAlphaComponent(0.16)
+                : NSColor.black.withAlphaComponent(0.12)
+            rimColor.setStroke()
+            winPath.lineWidth = 0.75
+            winPath.stroke()
+        }
+
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            throw RenderError.pngEncodingFailed
+        }
+        return png
     }
 
     private static func renderPopover(store: MonitorStore, appearance: NSAppearance) throws -> NSBitmapImageRep {

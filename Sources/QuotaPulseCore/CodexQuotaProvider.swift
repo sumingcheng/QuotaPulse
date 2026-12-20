@@ -6,7 +6,7 @@ import Foundation
 /// Never reads, stores, or logs credentials, account identifiers, or raw upstream error strings.
 public struct CodexQuotaProvider: Sendable {
     public static let maxRPCBufferBytes = 1_048_576 // 1 MiB frame cap
-    private static let fallbackClientVersion = "0.4.0"
+    private static let fallbackClientVersion = "0.5.0"
 
     /// Resolves the app bundle's short version string once for JSON-RPC `clientInfo.version`.
     public static let clientVersion: String = {

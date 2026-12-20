@@ -228,7 +228,34 @@ public enum L10n {
         lang == .chinese ? "\(h)h 前" : "\(h)h ago"
     }
 
-    // MARK: - Right-Click Menu
+    // MARK: - Right-Click Menu & Appearance
+
+    public static func settingsMenuTitle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "设置…" : "Settings…"
+    }
+
+    public static func settingsTooltip(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "设置" : "Settings"
+    }
+
+    public static func settingsWindowTitle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "QuotaPulse 设置" : "QuotaPulse Settings"
+    }
+
+    public static func appearanceTitle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "外观主题" : "Appearance"
+    }
+
+    public static func appearanceOption(_ appearance: AppAppearance, _ lang: ResolvedLanguage) -> String {
+        switch (appearance, lang) {
+        case (.system, .chinese): return "跟随系统"
+        case (.light, .chinese): return "浅色"
+        case (.dark, .chinese): return "深色"
+        case (.system, .english): return "System"
+        case (.light, .english): return "Light"
+        case (.dark, .english): return "Dark"
+        }
+    }
 
     public static func menuBarStyleTitle(_ lang: ResolvedLanguage) -> String {
         lang == .chinese ? "菜单栏样式" : "Menu Bar Style"
@@ -294,8 +321,8 @@ public enum L10n {
 
     public static func launchAtLoginErrorAlertBody(_ lang: ResolvedLanguage) -> String {
         lang == .chinese
-            ? "请确保 QuotaPulse 安装在 /Applications 目录，或在「系统设置 → 通用 → 登录项」中允许自启动。"
-            : "Make sure QuotaPulse is installed in /Applications, or approve it in System Settings → General → Login Items."
+            ? "请确保 QuotaPulse 位于 /Applications 目录，或在「系统设置 → 通用 → 登录项」中管理自启动状态。"
+            : "Make sure QuotaPulse is in /Applications, or manage its login status in System Settings → General → Login Items."
     }
 
     public static func openLoginItemsTitle(_ lang: ResolvedLanguage) -> String {
@@ -308,5 +335,111 @@ public enum L10n {
 
     public static func quitTitle(_ lang: ResolvedLanguage) -> String {
         lang == .chinese ? "退出" : "Quit"
+    }
+
+    // MARK: - Settings Window
+
+    public static func settingsSectionGeneral(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "常规" : "General"
+    }
+
+    public static func settingsSectionMenuBar(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "菜单栏" : "Menu Bar"
+    }
+
+    public static func settingsSectionPolling(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "额度查询与刷新" : "Quota Polling"
+    }
+
+    public static func launchAtLoginSubtitle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "登录 macOS 时自动在菜单栏启动" : "Start automatically in the menu bar at login"
+    }
+
+    public static func launchAtLoginEnabledBadge(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "已开启" : "Enabled"
+    }
+
+    public static func launchAtLoginApprovalBadge(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "需系统批准" : "Approval Required"
+    }
+
+    public static func menuBarStyleSubtitle(_ style: MenuBarStyle, _ lang: ResolvedLanguage) -> String {
+        switch (style, lang) {
+        case (.icon, .chinese):
+            return "极简圆环图标，告警时圆点自动变色"
+        case (.stacked, .chinese):
+            return "双行紧凑显示 CPU、内存与 AI 额度"
+        case (.standard, .chinese):
+            return "单行完整显示 CPU、内存与各服务余量"
+        case (.compact, .chinese):
+            return "超紧凑单行缩略数值，节省菜单栏空间"
+        case (.icon, .english):
+            return "Minimalist ring icon; pulse dot tints on alerts"
+        case (.stacked, .english):
+            return "Two-row readout of CPU, memory & AI quotas"
+        case (.standard, .english):
+            return "Full single-line CPU, memory & provider quotas"
+        case (.compact, .english):
+            return "Ultra-compact abbreviated values to save space"
+        }
+    }
+
+    public static func memoryUnitTitle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "内存显示单位" : "Memory Display Unit"
+    }
+
+    public static func refreshIntervalSettingsTitle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "自动刷新频率" : "Refresh Interval"
+    }
+
+    public static func refreshIntervalShort(_ interval: QuotaRefreshInterval, _ lang: ResolvedLanguage) -> String {
+        let mins = interval.rawValue / 60
+        return lang == .chinese ? "\(mins) 分钟" : "\(mins) min"
+    }
+
+    public static func providersTitle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "AI 数据源状态" : "Providers"
+    }
+
+    public static func providerStatusConnected(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "已连接" : "Connected"
+    }
+
+    public static func providerStatusSetup(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "待配置" : "Setup"
+    }
+
+    public static func providerStatusNotInstalled(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "未安装" : "Not Installed"
+    }
+
+    public static func providerStatusError(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "异常" : "Error"
+    }
+
+    public static func providerStatusSyncing(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "读取中" : "Syncing"
+    }
+
+    public static func providerStatusIdle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "等待中" : "Idle"
+    }
+
+    public static func refreshNowTitle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "立即刷新" : "Refresh Now"
+    }
+
+    public static func refreshingTitle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "刷新中…" : "Refreshing…"
+    }
+
+    public static func lastUpdatedLabel(_ age: String, _ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "上次更新：\(age)" : "Last updated: \(age)"
+    }
+
+    public static func aboutSubtitle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese
+            ? "MIT 开源协议 · 零第三方依赖 · Apple Silicon"
+            : "MIT License · Zero Dependencies · Apple Silicon"
     }
 }

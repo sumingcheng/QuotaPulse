@@ -22,7 +22,7 @@
   <img src="https://img.shields.io/badge/macOS-14.0%2B%20(Apple%20Silicon)-000000?style=flat-square&logo=apple" alt="macOS 14+ Apple Silicon" />
   <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
   <img src="https://img.shields.io/badge/Dependencies-0-2ea44f?style=flat-square" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/DMG%20Size-~1.9%20MB-0ea5e9?style=flat-square" alt="DMG Size ~1.9 MB" />
+  <img src="https://img.shields.io/badge/DMG%20Size-~2%20MB-0ea5e9?style=flat-square" alt="DMG Size ~2 MB" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-6366f1?style=flat-square" alt="MIT License" />
   </a>
@@ -32,10 +32,20 @@
 
 ## Preview
 
+### Popover (Dark & Light)
+
 <p align="center">
   <img src="assets/preview.png" width="380" alt="QuotaPulse Dark Mode Preview" />
   &nbsp;
   <img src="assets/preview_light.png" width="380" alt="QuotaPulse Light Mode Preview" />
+</p>
+
+### Native macOS Settings (Dark & Light)
+
+<p align="center">
+  <img src="assets/settings_dark_en.png" width="380" alt="QuotaPulse Settings Dark Mode" />
+  &nbsp;
+  <img src="assets/settings_light_en.png" width="380" alt="QuotaPulse Settings Light Mode" />
 </p>
 
 ```text
@@ -58,7 +68,7 @@ Most developer status bar utilities either embed a Chromium runtime (Electron) o
 | Metric | QuotaPulse | Typical Electron Bar App |
 | :--- | :--- | :--- |
 | **Runtime** | Pure Swift 6 (`AppKit` + lazy `SwiftUI`) | Node.js + Chromium |
-| **Binary / Bundle / DMG** | **~787 KB** stripped binary · **~2.2 MB** `.app` · **~1.9 MB** DMG | 150–300 MB |
+| **Binary / Bundle / DMG** | **~1.0 MB** stripped binary · **~2.4 MB** `.app` · **~2 MB** DMG | 150–300 MB |
 | **Physical Memory** | **~23.3 MB** (`sample` measured) | 180–350 MB |
 | **Idle CPU** | **0.00%** sampled idle CPU | 1–5% |
 | **Third-Party Packages** | **0** | Hundreds |
@@ -68,10 +78,11 @@ Most developer status bar utilities either embed a Chromium runtime (Electron) o
 
 ## Features
 
-- **Zero-Chrome Dynamic Apple Ring Popover**: Shows `CPU` & `Memory` alongside active AI quota rings (`AGY`, `Codex`, `Claude`) as pure circular gauges with no header chrome or buttons. Tap any ring to expand its frosted detail drawer (CPU user/sys + load, Memory breakdown + pressure, or per-model/window percentages, reset countdowns, and credits), and right-click the menu bar icon for preferences or quit.
+- **Minimal Dynamic Apple Ring Popover**: Shows `CPU` & `Memory` alongside active AI quota rings (`AGY`, `Codex`, `Claude`) as pure circular gauges with only a subtle top-right settings gear (`gearshape`). Tap any ring to expand its frosted detail drawer (CPU user/sys + load, Memory breakdown + pressure, or per-model/window percentages, reset countdowns, and credits), or click the gear / press `⌘,` to open Settings.
+- **Native macOS Settings Window & Live Appearance Themes**: Apple System Settings–style grouped-card preferences window organizing **General** (Launch at Login, Language, Appearance), **Menu Bar** (Style, Memory unit), **Quota Polling** (interval, live `agy` / `codex` / `claude` connection status & hints, Refresh Now), and **About**. Switch between **System**, **Light**, and **Dark** themes live across both the popover and Settings window—and the Settings `NSHostingController` tears down automatically when closed to keep idle memory minimal.
 - **Independent AGY `Gemini` & `Partner` Pools**: Parses `agy usage --json`, filters disabled and expired buckets, and splits independent Antigravity model pools (`Gemini` vs. `Partner` Claude/GPT) into separate rings automatically. Auto-discovers `agy` v1.5.22+ from standard `PATH`, Homebrew, `nvm`, desktop app helpers (`/Applications/Antigravity.app`, `/Applications/Gemini.app`), and `~/.gemini/bin`, skipping older `< v1.5.22` copies.
 - **Auto-Hide Uninstalled & Unconfigured Providers**: Providers whose CLI is not installed or not yet signed in/configured resolve to `.notInstalled` / `.unavailable` and stay completely hidden in both the menu bar and popover. Absent windows (such as weekly-only Codex plans without a 5-hour cap) are omitted automatically.
-- **Bilingual UI (English & 简体中文)**: Automatically follows your macOS system language by default (`CFBundleLocalizations = ["en", "zh_CN"]`), with instant live switching (`Follow System` / `English` / `简体中文`) from the right-click menu—no restart required.
+- **Bilingual UI (English & 简体中文)**: Automatically follows your macOS system language by default (`CFBundleLocalizations = ["en", "zh_CN"]`), with instant live switching (`Follow System` / `English` / `简体中文`) from either the Settings window or the right-click menu—no restart required.
 - **Direct Mach Kernel Telemetry (Zero Subprocesses)**
   - **CPU**: Reads kernel ticks directly via `host_statistics` (`HOST_CPU_LOAD_INFO`) plus `getloadavg` with zero VM page allocations per sample (total, user, system, core count, 1m/5m load averages). Never spawns `top` or `ps`.
   - **Memory**: Matches macOS Activity Monitor (`App + Wired + Compressed`) via `host_statistics64` plus real-time kernel memory pressure via pre-resolved sysctl MIB (`kern.memorystatus_vm_pressure_level`).
@@ -109,6 +120,7 @@ flowchart LR
 
     Store --> Bar["StatusBarRenderer\n(NSStatusItem · AppKit)"]
     Store -. "Lazy on click" .-> Pop["PopoverView\n(NSPopover · SwiftUI)"]
+    Store -. "Lazy on ⌘, / gear" .-> Set["SettingsView\n(NSWindow · SwiftUI)"]
 ```
 
 ### Privacy & Security Model
@@ -133,7 +145,7 @@ flowchart LR
 
 ### Option 1: Download Pre-Built macOS DMG (Recommended)
 
-1. Download the latest **`QuotaPulse-v*-macos-arm64.dmg`** and **`SHA256SUMS.txt`** from [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) (~1.9 MB, Apple Silicon only).
+1. Download the latest **`QuotaPulse-v*-macos-arm64.dmg`** and **`SHA256SUMS.txt`** from [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) (~2 MB, Apple Silicon only).
 2. **Verify the SHA-256 checksum** before opening:
    ```bash
    shasum -a 256 -c SHA256SUMS.txt
@@ -207,8 +219,9 @@ Claude Code status: notInstalled
 
 ## Usage & Shortcuts
 
-- **Left-click menu bar icon**: Open the zero-chrome dynamic ring popover and silently refresh CPU, Memory, and AI quotas (5s monotonic debounce, or immediately if any window just crossed its reset time). Tap any ring to reveal its detailed breakdown.
-- **Right-click (or Ctrl-click) menu bar icon**: Native macOS menu for all preferences—Menu Bar Style (`Icon Only` / `Stacked` / `Standard` / `Compact`), Memory unit (`%` / `GB`), Background Refresh (`1m` / `3m` / `5m` / `10m`), Language (`Follow System` / `English` / `简体中文`), Launch at Login, and Quit.
+- **Left-click menu bar icon**: Open the dynamic ring popover and silently refresh CPU, Memory, and AI quotas (5s monotonic debounce, or immediately if any window just crossed its reset time). Tap any ring to reveal its detailed breakdown, or click the subtle top-right gear icon to open **Settings**.
+- **Native Settings window (`⌘,` from popover or right-click → Settings…, `⌘W` to close)**: Manage Launch at Login, Language (`Follow System` / `English` / `简体中文`), Appearance (`System` / `Light` / `Dark`), Menu Bar Style (`Icon Only` / `Stacked` / `Standard` / `Compact`), Memory unit (`%` / `GB`), Background Refresh (`1m` / `3m` / `5m` / `10m`), live provider status (`agy`, `codex`, `claude`) with **Refresh Now**, and Quit.
+- **Right-click (or Ctrl-click) menu bar icon**: Quick native macOS menu with direct access to **Settings… (`⌘,`)**, Menu Bar Style, Memory unit, Background Refresh, Language, Appearance (`System` / `Light` / `Dark`), Launch at Login, and Quit (`⌘Q`).
 
 ---
 
@@ -255,7 +268,7 @@ It prints exact status codes (`ok`, `notInstalled`, `unavailable(...)`, `error(.
 <details>
 <summary><strong>How does Launch at Login work?</strong></summary>
 
-QuotaPulse uses Apple's native `SMAppService.mainApp` API. Make sure `QuotaPulse.app` is installed inside `/Applications`, then right-click the menu bar icon and select **Launch at Login**. If macOS requires manual confirmation, the menu item shows **Launch at Login (Approval Required)** and opens **System Settings → General → Login Items** directly when clicked.
+QuotaPulse uses Apple's native `SMAppService.mainApp` API. Make sure `QuotaPulse.app` is installed inside `/Applications`, then toggle **Launch at Login** in **Settings** (`⌘,`) or from the right-click menu. If macOS requires manual confirmation, QuotaPulse highlights the approval status and provides a direct button/menu action to open **System Settings → General → Login Items**.
 </details>
 
 <details>
@@ -296,12 +309,14 @@ QuotaPulse/
 │   │   ├── Formatting.swift
 │   │   └── Localization.swift       # Zero-dependency EN & zh-Hans strings
 │   └── QuotaPulseApp/               # Native macOS menu bar UI
-│       ├── main.swift               # GUI entrypoint + --probe + --claude-statusline
-│       ├── AppDelegate.swift        # NSStatusItem, lazy/release-on-close NSPopover, menu, wake observer
-│       ├── MonitorStore.swift       # Adaptive coalesced timers & SMAppService integration
+│       ├── main.swift               # GUI entrypoint + --probe + --claude-statusline + preview flags
+│       ├── AppDelegate.swift        # NSStatusItem, lazy/release-on-close NSPopover, appearance sync, menu, wake observer
+│       ├── MonitorStore.swift       # Adaptive coalesced timers, persisted preferences & SMAppService integration
 │       ├── StatusBarRenderer.swift  # Cached AppKit vector mark & diffed NSAttributedString renderer
-│       ├── PopoverView.swift        # Dynamic zero-chrome Apple ring popover & detail drawer
-│       └── PreviewRenderer.swift    # Retina Dark/Light EN & ZH preview generator
+│       ├── PopoverView.swift        # Dynamic Apple ring popover, detail drawer & subtle settings gear
+│       ├── SettingsView.swift       # Native macOS grouped-card Settings UI (Dark & Light)
+│       ├── SettingsWindowController.swift  # Reusable lazy/release-on-close NSWindow + ⌘W/⌘, handling
+│       └── PreviewRenderer.swift    # Retina Dark/Light EN & ZH popover & settings preview generator
 ├── Tests/QuotaPulseCoreTests/       # Parser, privacy schema, Mach port & fake-CLI subprocess tests
 ├── scripts/
 │   ├── generate_icon.swift          # Procedural CoreGraphics .iconset generator

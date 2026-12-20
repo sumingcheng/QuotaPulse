@@ -643,6 +643,18 @@ public enum MemoryDisplayUnit: String, CaseIterable, Sendable, Identifiable {
     }
 }
 
+public enum AppAppearance: String, CaseIterable, Sendable, Identifiable {
+    case system
+    case light
+    case dark
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        L10n.appearanceOption(self, .currentSystem())
+    }
+}
+
 public enum QuotaRefreshInterval: Int, CaseIterable, Sendable, Identifiable {
     case oneMinute = 60
     case threeMinutes = 180
@@ -653,5 +665,92 @@ public enum QuotaRefreshInterval: Int, CaseIterable, Sendable, Identifiable {
 
     public var label: String {
         "\(rawValue / 60)m"
+    }
+}
+
+// MARK: - CLI Launch Mode Parsing
+
+public enum LaunchModeError: Error, Equatable, Sendable {
+    case missingOutputDir(flag: String)
+    case conflictingModes
+
+    public var usageMessage: String {
+        switch self {
+        case .missingOutputDir(let flag):
+            return "Usage: QuotaPulse \(flag) <output-dir>"
+        case .conflictingModes:
+            return "Usage: QuotaPulse [--claude-statusline | --probe | --render-preview <output-dir> | --render-settings-preview <output-dir>]"
+        }
+    }
+}
+
+public enum LaunchMode: Equatable, Sendable {
+    case gui
+    case claudeStatusLine
+    case probe
+    case renderPreview(outputDir: String)
+    case renderSettingsPreview(outputDir: String)
+
+    private static let modeFlags: Set<String> = [
+        "--claude-statusline",
+        "--probe",
+        "--render-preview",
+        "--render-settings-preview"
+    ]
+
+    /// Parses process arguments (`CommandLine.arguments`, including `argv[0]`) and enforces
+    /// mutual exclusion among headless CLI modes while ignoring standard macOS GUI launch flags.
+    public static func parse(arguments: [String]) -> Result<LaunchMode, LaunchModeError> {
+        let args = Array(arguments.dropFirst())
+        var matchedIndices: [(index: Int, flag: String)] = []
+        var i = 0
+        while i < args.count {
+            let token = args[i]
+            if modeFlags.contains(token) {
+                matchedIndices.append((i, token))
+                if (token == "--render-preview" || token == "--render-settings-preview"),
+                   i + 1 < args.count,
+                   !args[i + 1].hasPrefix("-") {
+                    i += 2
+                    continue
+                }
+            }
+            i += 1
+        }
+
+        if matchedIndices.isEmpty {
+            return .success(.gui)
+        }
+        if matchedIndices.count > 1 {
+            return .failure(.conflictingModes)
+        }
+
+        let match = matchedIndices[0]
+        switch match.flag {
+        case "--claude-statusline":
+            return .success(.claudeStatusLine)
+        case "--probe":
+            return .success(.probe)
+        case "--render-preview":
+            guard match.index + 1 < args.count else {
+                return .failure(.missingOutputDir(flag: "--render-preview"))
+            }
+            let rawPath = args[match.index + 1]
+            guard !rawPath.isEmpty, !rawPath.hasPrefix("-") else {
+                return .failure(.missingOutputDir(flag: "--render-preview"))
+            }
+            return .success(.renderPreview(outputDir: rawPath))
+        case "--render-settings-preview":
+            guard match.index + 1 < args.count else {
+                return .failure(.missingOutputDir(flag: "--render-settings-preview"))
+            }
+            let rawPath = args[match.index + 1]
+            guard !rawPath.isEmpty, !rawPath.hasPrefix("-") else {
+                return .failure(.missingOutputDir(flag: "--render-settings-preview"))
+            }
+            return .success(.renderSettingsPreview(outputDir: rawPath))
+        default:
+            return .success(.gui)
+        }
     }
 }
