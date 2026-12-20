@@ -259,12 +259,18 @@ final class ParserAndMetricsTests: XCTestCase {
         }
         """.data(using: .utf8)!
 
-        let tempFile = FileManager.default.temporaryDirectory
-            .appendingPathComponent("quotapulse-test-claude-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: tempFile) }
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quotapulse-test-claude-dir-\(UUID().uuidString)")
+        let tempFile = tempDir.appendingPathComponent("claude-usage.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let statusOutput = try ClaudeCodeQuotaProvider.ingestStatusLineStdin(statusLineJSON, to: tempFile, now: now)
         XCTAssertEqual(statusOutput, "QuotaPulse · 5h 66% · 7d 88%")
+
+        // Verify newly created cache directory has restrictive 0700 permissions
+        let dirAttrs = try FileManager.default.attributesOfItem(atPath: tempDir.path)
+        let dirPosix = (dirAttrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(dirPosix, 0o700)
 
         // Strict recursive schema & privacy assertion (immune to JSON slash escaping!)
         let savedData = try Data(contentsOf: tempFile)
@@ -272,7 +278,7 @@ final class ParserAndMetricsTests: XCTestCase {
         let allowedTopKeys: Set<String> = ["updatedAt", "credits", "buckets"]
         XCTAssertTrue(Set(decodedObj.keys).isSubset(of: allowedTopKeys), "Unexpected top keys: \(decodedObj.keys)")
         let bucketsArr = try XCTUnwrap(decodedObj["buckets"] as? [[String: Any]])
-        let allowedBucketKeys: Set<String> = ["id", "group", "label", "remainingPercent", "resetAt"]
+        let allowedBucketKeys: Set<String> = ["id", "group", "label", "remainingPercent", "resetAt", "observedAt"]
         for bucketDict in bucketsArr {
             XCTAssertTrue(Set(bucketDict.keys).isSubset(of: allowedBucketKeys))
             for (_, v) in bucketDict {
@@ -424,5 +430,199 @@ final class ParserAndMetricsTests: XCTestCase {
             ),
             "12.5/16G"
         )
+        XCTAssertEqual(PulseFormatting.formatGB(0), "0.0 GB")
+        XCTAssertEqual(PulseFormatting.formatGB(0, compact: true), "0.0G")
+    }
+
+    func testZeroAllocISO8601ParserParityAndEdgeCases() throws {
+        let withFrac = ISO8601DateFormatter()
+        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+
+        let validSamples = [
+            "2000-01-01T00:00:00Z",
+            "2000-02-29T12:34:56Z",
+            "2024-02-29T23:59:59Z",
+            "2026-12-20T12:20:11Z",
+            "2026-12-20T12:20:11.5Z",
+            "2026-12-20T12:20:11.123Z",
+            "2026-12-20T12:20:11.123456Z",
+            "2026-12-20T20:20:11+08:00",
+            "2026-12-20T07:50:11-04:30",
+            "2026-12-20T20:20:11.250+08:00"
+        ]
+
+        for sample in validSamples {
+            let parsed = TimestampGuard.parseISO8601(sample)
+            let expected = withFrac.date(from: sample) ?? plain.date(from: sample)
+            XCTAssertNotNil(parsed, "Expected valid parse for \(sample)")
+            if let parsed, let expected {
+                XCTAssertEqual(parsed.timeIntervalSince1970, expected.timeIntervalSince1970, accuracy: 0.001, "Mismatch for \(sample)")
+            }
+        }
+
+        // Additional RFC3339 variants: lowercase t/z, compact ±HHMM, ±HH, 9 fractional digits
+        XCTAssertEqual(
+            TimestampGuard.parseISO8601("2026-12-20t12:20:11z")?.timeIntervalSince1970,
+            TimestampGuard.parseISO8601("2026-12-20T12:20:11Z")?.timeIntervalSince1970
+        )
+        XCTAssertEqual(
+            TimestampGuard.parseISO8601("2026-12-20T20:20:11+0800")?.timeIntervalSince1970,
+            TimestampGuard.parseISO8601("2026-12-20T12:20:11Z")?.timeIntervalSince1970
+        )
+        XCTAssertEqual(
+            TimestampGuard.parseISO8601("2026-12-20T20:20:11+08")?.timeIntervalSince1970,
+            TimestampGuard.parseISO8601("2026-12-20T12:20:11Z")?.timeIntervalSince1970
+        )
+        let nanoBase = try XCTUnwrap(TimestampGuard.parseISO8601("2026-12-20T12:20:11Z"))
+        let nanoParsed = try XCTUnwrap(TimestampGuard.parseISO8601("2026-12-20T12:20:11.123456789Z"))
+        XCTAssertEqual(nanoParsed.timeIntervalSince1970, nanoBase.timeIntervalSince1970 + 0.123456789, accuracy: 0.000001)
+
+        let invalidSamples = [
+            "",
+            "not-a-date",
+            "2026-12-20T12:20:11",
+            "2026-12-20T12:20:11.Z",
+            "2026-12-20T12:20:11Zextra",
+            "2025-02-29T00:00:00Z",
+            "2100-02-29T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-04-31T00:00:00Z",
+            "2026-12-20T24:00:00Z",
+            "2026-12-20T12:60:00Z",
+            "2026-12-20T12:20:60Z",
+            "2026-12-20T12:20:11+24:00",
+            "2026-12-20T12:20:11+08:60"
+        ]
+        for bad in invalidSamples {
+            XCTAssertNil(TimestampGuard.parseISO8601(bad), "Expected nil for \(bad)")
+        }
+    }
+
+    func testAntigravityZeroCopyJSONExtractionWithLogNoiseAndUTF8() throws {
+        let now = TimestampGuard.parseISO8601("2026-12-20T12:00:00Z")!
+        let noisy = """
+        [INFO] 正在同步配额...
+        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini 模型","buckets":[{"id":"g-5h","window":"5h","remaining_fraction":0.75,"reset_time":"2026-12-20T15:00:00.250Z"}]}]}}}
+        [DEBUG] done
+        """.data(using: .utf8)!
+
+        let snap = try AntigravityQuotaProvider.parse(jsonData: noisy, now: now)
+        XCTAssertEqual(snap.status, .ok)
+        XCTAssertEqual(snap.headlineRemainingPercent(asOf: now), 75)
+        XCTAssertEqual(snap.buckets.first?.group, "Gemini")
+        XCTAssertNotNil(snap.buckets.first?.resetAt)
+    }
+
+    func testClaudeCodeLenientResetsAtObservedAtTTLAndCreditsDisable() async throws {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let weekReset = Int(now.addingTimeInterval(5 * 86400).timeIntervalSince1970)
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quotapulse-test-claude-hardened-\(UUID().uuidString)")
+        let cacheFile = tempDir.appendingPathComponent("claude-usage.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // P1-1: Invalid resets_at (0 and "") must NOT abort decoding valid five_hour / seven_day metrics
+        let lenientJSON = """
+        {
+          "rate_limits": {
+            "five_hour": { "used_percentage": 25.0, "resets_at": 0 },
+            "seven_day": { "used_percentage": 10.0, "resets_at": "" }
+          },
+          "extra_usage": { "is_enabled": true, "used_credits": 12.0, "monthly_limit": 100.0 }
+        }
+        """.data(using: .utf8)!
+        let out1 = try ClaudeCodeQuotaProvider.ingestStatusLineStdin(lenientJSON, to: cacheFile, now: now)
+        XCTAssertEqual(out1, "QuotaPulse · 5h 75% · 7d 90%")
+
+        let provider = ClaudeCodeQuotaProvider(snapshotURL: cacheFile, detectInstalledCLI: { true })
+        let snap1 = await provider.fetch(now: now.addingTimeInterval(60))
+        XCTAssertEqual(snap1.status, .ok)
+        XCTAssertEqual(snap1.buckets.count, 2)
+        XCTAssertNil(snap1.buckets[0].resetAt)
+        XCTAssertEqual(snap1.credits, .extraUsage(used: 12.0, limit: 100.0))
+
+        // P1-3: Empty tick at +5h and unrelated seven_day update at +5h30m must NOT renew undated five_hour's 6h TTL
+        let emptyTick = "{}".data(using: .utf8)!
+        _ = try ClaudeCodeQuotaProvider.ingestStatusLineStdin(emptyTick, to: cacheFile, now: now.addingTimeInterval(5 * 3600))
+        let partialSevenDay = """
+        { "rate_limits": { "seven_day": { "used_percentage": 15.0, "resets_at": \(weekReset) } } }
+        """.data(using: .utf8)!
+        _ = try ClaudeCodeQuotaProvider.ingestStatusLineStdin(partialSevenDay, to: cacheFile, now: now.addingTimeInterval(5.5 * 3600))
+
+        let snapAfterTTL = await provider.fetch(now: now.addingTimeInterval(6.25 * 3600))
+        XCTAssertEqual(snapAfterTTL.status, .ok)
+        XCTAssertEqual(snapAfterTTL.buckets.map(\.id), ["claude-weekly"])
+        // Omitted extra_usage preserves existing credits
+        XCTAssertEqual(snapAfterTTL.credits, .extraUsage(used: 12.0, limit: 100.0))
+
+        // P1-4: Explicit extra_usage.is_enabled=false clears stale cached credits
+        let disabledExtra = """
+        { "extra_usage": { "is_enabled": false } }
+        """.data(using: .utf8)!
+        _ = try ClaudeCodeQuotaProvider.ingestStatusLineStdin(disabledExtra, to: cacheFile, now: now.addingTimeInterval(6.3 * 3600))
+        let snapCleared = await provider.fetch(now: now.addingTimeInterval(6.35 * 3600))
+        XCTAssertEqual(snapCleared.status, .ok)
+        XCTAssertNil(snapCleared.credits)
+
+        // P1-3: Future-skewed cache updatedAt (>60s ahead of now) must be rejected
+        let futureCache = """
+        {
+          "updatedAt": \(now.addingTimeInterval(3600).timeIntervalSince1970),
+          "buckets": [{ "id": "claude-5h", "group": "Claude", "label": "5h", "remainingPercent": 80 }]
+        }
+        """.data(using: .utf8)!
+        let futureSnap = try ClaudeCodeQuotaProvider.parseSanitizedCache(jsonData: futureCache, now: now)
+        XCTAssertEqual(futureSnap.status, .unavailable(.claudeWaitingForSession))
+
+        // P1-2: Symlink cache path must be rejected (O_NOFOLLOW)
+        let symlinkCache = tempDir.appendingPathComponent("symlink-usage.json")
+        try FileManager.default.createSymbolicLink(at: symlinkCache, withDestinationURL: cacheFile)
+        let symlinkProvider = ClaudeCodeQuotaProvider(snapshotURL: symlinkCache, detectInstalledCLI: { true })
+        let symlinkSnap = await symlinkProvider.fetch(now: now.addingTimeInterval(6.35 * 3600))
+        XCTAssertEqual(symlinkSnap.status, .error(.claudeCacheCorrupt))
+    }
+
+    func testAntigravityDistinctRingIDsFallbackBucketIDsAndDropExpired() throws {
+        let now = TimestampGuard.parseISO8601("2026-12-20T12:00:00Z")!
+        let sample = """
+        {
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Foo Bar",
+                  "buckets": [
+                    { "window": "weekly", "remaining_fraction": 0.90, "reset_time": "2026-12-25T00:00:00Z" },
+                    { "window": "weekly", "remaining_fraction": 0.80, "reset_time": "2026-12-25T00:00:00Z" },
+                    { "window": "5h", "remaining_fraction": 0.10, "reset_time": "2026-12-20T11:00:00Z" }
+                  ]
+                },
+                {
+                  "name": "Foo-Bar",
+                  "buckets": [
+                    { "window": "weekly", "remaining_fraction": 0.70, "reset_time": "2026-12-25T00:00:00Z" }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """.data(using: .utf8)!
+
+        let snap = try AntigravityQuotaProvider.parse(jsonData: sample, now: now)
+        XCTAssertEqual(snap.status, .ok)
+        // Expired 5h bucket (11:00Z <= 12:00Z) must be dropped at parse time
+        XCTAssertEqual(snap.buckets.count, 3)
+        // All fallback bucket IDs must be unique even for id-less buckets in same group+window
+        XCTAssertEqual(Set(snap.buckets.map(\.id)).count, 3)
+
+        // Colliding slugs ("Foo Bar" vs "Foo-Bar") must still produce distinct QuotaWindowRing IDs
+        let rings = snap.windowRings(displayPrefix: "AGY", language: .english, asOf: now)
+        XCTAssertEqual(rings.count, 2)
+        XCTAssertEqual(Set(rings.map(\.id)).count, 2)
     }
 }

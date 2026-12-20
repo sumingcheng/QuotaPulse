@@ -22,6 +22,14 @@ public struct AntigravityQuotaProvider: Sendable {
     /// Official `agy usage --json` support was introduced in Antigravity CLI v1.5.22.
     public static let minimumSupportedVersion = CLIVersion(major: 1, minor: 5, patch: 22)
 
+    private static let versionRegex: NSRegularExpression = {
+        do {
+            return try NSRegularExpression(pattern: #"(?:^|[^0-9])v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:[^0-9]|$)"#)
+        } catch {
+            preconditionFailure("Invalid static version regex pattern: \(error)")
+        }
+    }()
+
     private let resolveCandidates: @Sendable () -> [URL]
     private let timeoutSeconds: TimeInterval
 
@@ -47,9 +55,7 @@ public struct AntigravityQuotaProvider: Sendable {
     }
 
     public static func parseCLIVersion(_ text: String) -> CLIVersion? {
-        let pattern = #"(?:^|[^0-9])v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:[^0-9]|$)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+        guard let match = versionRegex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let majorRange = Range(match.range(at: 1), in: text),
               let minorRange = Range(match.range(at: 2), in: text),
               let patchRange = Range(match.range(at: 3), in: text),
@@ -72,9 +78,18 @@ public struct AntigravityQuotaProvider: Sendable {
             )
         }
 
+        let overallDeadline = ContinuousClock.now.advanced(by: .seconds(max(0.1, timeoutSeconds)))
         var sawNotSignedIn = false
+        var sawNoActiveGroups = false
         var sawUnsupportedVersion = false
         var firstRuntimeError: QuotaStatusReason?
+
+        func remainingTimeoutSeconds(cappedAt cap: TimeInterval? = nil) -> TimeInterval? {
+            let remMs = CLIResolver.remainingMilliseconds(until: overallDeadline)
+            guard remMs > 0 else { return nil }
+            let secs = TimeInterval(remMs) / 1000.0
+            return cap.map { min(secs, $0) } ?? secs
+        }
 
         for agyURL in candidates {
             if Task.isCancelled {
@@ -86,17 +101,44 @@ public struct AntigravityQuotaProvider: Sendable {
                 )
             }
 
+            guard let usageTimeout = remainingTimeoutSeconds() else {
+                if firstRuntimeError == nil {
+                    firstRuntimeError = .cliTimedOut(tool: "agy")
+                }
+                break
+            }
+
             do {
                 let result = try await CLIResolver.run(
                     executable: agyURL,
                     arguments: ["usage", "--json"],
                     toolName: "agy",
-                    timeoutSeconds: timeoutSeconds
+                    timeoutSeconds: usageTimeout
                 )
 
                 if result.exitCode == 0 {
                     do {
-                        return try Self.parse(jsonData: result.stdout, now: Date())
+                        let parsed = try Self.parse(jsonData: result.stdout, now: Date())
+                        switch parsed.status {
+                        case .ok:
+                            return parsed
+                        case .unavailable(.agyNoActiveGroups):
+                            sawNoActiveGroups = true
+                            continue
+                        case .unavailable(.agyNotSignedIn):
+                            sawNotSignedIn = true
+                            continue
+                        case .unavailable(.agyUnsupportedVersion):
+                            sawUnsupportedVersion = true
+                            continue
+                        case .error(let reason):
+                            if firstRuntimeError == nil {
+                                firstRuntimeError = reason
+                            }
+                            continue
+                        default:
+                            continue
+                        }
                     } catch {
                         if firstRuntimeError == nil {
                             firstRuntimeError = .agyParseFailed
@@ -107,8 +149,8 @@ public struct AntigravityQuotaProvider: Sendable {
 
                 // Non-zero exit: distinguish unsupported CLI (< v1.5.22), signed-out CLI, and runtime errors
                 // without ever capturing or surfacing raw CLI stderr.
-                let probeTimeout = min(timeoutSeconds, 5)
-                if let verResult = try? await CLIResolver.run(
+                if let probeTimeout = remainingTimeoutSeconds(cappedAt: 5),
+                   let verResult = try? await CLIResolver.run(
                     executable: agyURL,
                     arguments: ["--version"],
                     toolName: "agy",
@@ -131,7 +173,8 @@ public struct AntigravityQuotaProvider: Sendable {
                     )
                 }
 
-                if let loginResult = try? await CLIResolver.run(
+                if let probeTimeout = remainingTimeoutSeconds(cappedAt: 5),
+                   let loginResult = try? await CLIResolver.run(
                     executable: agyURL,
                     arguments: ["login", "--status"],
                     toolName: "agy",
@@ -178,6 +221,8 @@ public struct AntigravityQuotaProvider: Sendable {
             finalStatus = .error(runtimeError)
         } else if sawNotSignedIn {
             finalStatus = .unavailable(.agyNotSignedIn)
+        } else if sawNoActiveGroups {
+            finalStatus = .unavailable(.agyNoActiveGroups)
         } else if sawUnsupportedVersion {
             finalStatus = .unavailable(.agyUnsupportedVersion)
         } else {
@@ -248,9 +293,10 @@ public struct AntigravityQuotaProvider: Sendable {
             for (bucketIdx, raw) in (group.buckets ?? []).enumerated() {
                 if raw.disabled == true { continue }
                 guard let fraction = raw.remainingFraction, fraction.isFinite else { continue }
-                let id = raw.id ?? "\(groupTitle)-\(groupIdx)-\(raw.window ?? String(bucketIdx))"
+                let resetDate = raw.resetTime.flatMap(TimestampGuard.parseISO8601).flatMap(TimestampGuard.validatedDate)
+                if let resetDate, resetDate <= now { continue }
+                let id = raw.id ?? "\(groupTitle)-\(groupIdx)-\(raw.window ?? "bucket")-\(bucketIdx)"
                 let windowLabel = formatWindowLabel(window: raw.window, fallbackName: raw.name)
-                let resetDate = raw.resetTime.flatMap(parseISO8601).flatMap(TimestampGuard.validatedDate)
                 buckets.append(
                     QuotaBucket(
                         id: id,
@@ -264,13 +310,13 @@ public struct AntigravityQuotaProvider: Sendable {
         }
 
         let sortedBuckets = sortBuckets(buckets)
-        let activeCount = sortedBuckets.filter { !$0.isExpired(asOf: now) }.count
+        let hasActive = sortedBuckets.contains { !$0.isExpired(asOf: now) }
 
         return ProviderQuotaSnapshot(
             providerName: "Antigravity",
             shortCode: "AGY",
             buckets: sortedBuckets,
-            status: activeCount == 0 ? .unavailable(.agyNoActiveGroups) : .ok,
+            status: hasActive ? .ok : .unavailable(.agyNoActiveGroups),
             updatedAt: now
         )
     }
@@ -303,16 +349,17 @@ public struct AntigravityQuotaProvider: Sendable {
     }
 
     private static func sortBuckets(_ buckets: [QuotaBucket]) -> [QuotaBucket] {
-        var groupOrder: [String] = []
-        for b in buckets where !groupOrder.contains(b.group) {
-            groupOrder.append(b.group)
+        guard buckets.count > 1 else { return buckets }
+        var groupRank: [String: Int] = [:]
+        groupRank.reserveCapacity(buckets.count)
+        for b in buckets where groupRank[b.group] == nil {
+            groupRank[b.group] = groupRank.count
         }
-        return groupOrder.flatMap { grp in
-            buckets
-                .filter { $0.group == grp }
-                .sorted { lhs, rhs in
-                    windowRank(lhs.label) < windowRank(rhs.label)
-                }
+        return buckets.sorted { lhs, rhs in
+            let lg = groupRank[lhs.group] ?? Int.max
+            let rg = groupRank[rhs.group] ?? Int.max
+            if lg != rg { return lg < rg }
+            return windowRank(lhs.label) < windowRank(rhs.label)
         }
     }
 
@@ -325,26 +372,17 @@ public struct AntigravityQuotaProvider: Sendable {
         }
     }
 
-    private static func parseISO8601(_ str: String) -> Date? {
-        guard !str.isEmpty else { return nil }
-        let withFrac = ISO8601DateFormatter()
-        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = withFrac.date(from: str) {
-            return d
-        }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: str)
-    }
-
-    /// Defends against any leading log line before the JSON object.
+    /// Zero-copy slice between the first `{` and last `}` UTF-8 bytes to defend against any leading log line.
+    /// ASCII `{` (0x7B) and `}` (0x7D) never occur inside multi-byte UTF-8 sequences.
     private static func extractJSONObject(from data: Data) -> Data? {
-        guard let str = String(data: data, encoding: .utf8),
-              let firstBrace = str.firstIndex(of: "{"),
-              let lastBrace = str.lastIndex(of: "}"),
+        guard let firstBrace = data.firstIndex(of: 0x7B),
+              let lastBrace = data.lastIndex(of: 0x7D),
               firstBrace <= lastBrace else {
             return nil
         }
-        return String(str[firstBrace...lastBrace]).data(using: .utf8)
+        if firstBrace == data.startIndex && lastBrace == data.index(before: data.endIndex) {
+            return data
+        }
+        return data[firstBrace...lastBrace]
     }
 }

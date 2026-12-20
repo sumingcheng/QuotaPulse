@@ -1,13 +1,53 @@
 import AppKit
+import Darwin
 import Foundation
 import QuotaPulseCore
 
+/// Reads up to `maxBytes` from stdin safely so pathological input can never exhaust memory.
+/// Returns `nil` if input exceeds `maxBytes`.
+private func readBoundedStdin(maxBytes: Int) -> Data? {
+    var data = Data()
+    data.reserveCapacity(min(maxBytes, 4096))
+    let fd = FileHandle.standardInput.fileDescriptor
+    return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 8192) { buf in
+        guard let base = buf.baseAddress else { return nil }
+        while true {
+            let n = Darwin.read(fd, base, buf.count)
+            if n > 0 {
+                if data.count + n > maxBytes {
+                    return nil
+                }
+                data.append(base, count: n)
+            } else if n == 0 {
+                return data
+            } else if errno == EINTR {
+                continue
+            } else {
+                return nil
+            }
+        }
+    }
+}
+
+/// Strips ASCII control characters (including ANSI escapes/newlines) and bounds display length for CLI output.
+private func sanitizeProbeField(_ raw: String, maxLength: Int = 64) -> String {
+    var out = ""
+    out.reserveCapacity(min(raw.count, maxLength))
+    for scalar in raw.unicodeScalars {
+        let v = scalar.value
+        if v < 0x20 || v == 0x7F { continue }
+        out.unicodeScalars.append(scalar)
+        if out.count >= maxLength { break }
+    }
+    return out
+}
+
 // Official Claude Code `statusLine` command bridge:
-// Reads official statusLine JSON from stdin, saves sanitized rate_limits to cache,
+// Reads official statusLine JSON from stdin (capped at 1 MiB), saves sanitized rate_limits to cache,
 // and prints a compact status string back to Claude Code.
 if CommandLine.arguments.contains("--claude-statusline") {
-    let stdinData = FileHandle.standardInput.readDataToEndOfFile()
-    if let line = try? ClaudeCodeQuotaProvider.ingestStatusLineStdin(stdinData) {
+    if let stdinData = readBoundedStdin(maxBytes: CLIResolver.defaultMaxStdoutBytes),
+       let line = try? ClaudeCodeQuotaProvider.ingestStatusLineStdin(stdinData) {
         print(line)
     } else {
         print("QuotaPulse")
@@ -19,13 +59,19 @@ if CommandLine.arguments.contains("--probe") {
     let semaphore = DispatchSemaphore(value: 0)
     Task.detached {
         let monitor = SystemMonitor()
-        try? await Task.sleep(for: .milliseconds(300))
-        let sys = monitor.sample()
-
+        let probeStart = ContinuousClock.now
+        // Launch provider queries immediately in parallel while the CPU delta window elapses.
         async let agyFetch = AntigravityQuotaProvider().fetch()
         async let codexFetch = CodexQuotaProvider().fetch()
         async let claudeFetch = ClaudeCodeQuotaProvider().fetch()
         let (agy, codex, claude) = await (agyFetch, codexFetch, claudeFetch)
+        // Ensure >= 1.1s elapsed so XNU's 1s HOST_CPU_LOAD_INFO cache window for ad-hoc binaries always advances.
+        let minSampleElapsed = Duration.milliseconds(1100)
+        let elapsed = probeStart.duration(to: .now)
+        if elapsed < minSampleElapsed {
+            try? await Task.sleep(for: minSampleElapsed - elapsed)
+        }
+        let sys = monitor.sample()
         let providers = [agy, codex, claude]
 
         let summary = PulseFormatting.menuBarSummaryText(
@@ -54,7 +100,7 @@ if CommandLine.arguments.contains("--probe") {
 
         let now = Date()
         for snap in providers {
-            let planText = snap.planBadge.map { " plan: \($0)" } ?? ""
+            let planText = snap.planBadge.map { " plan: \(sanitizeProbeField($0, maxLength: 32))" } ?? ""
             let statusDesc: String
             switch snap.status {
             case .idle: statusDesc = "idle"
@@ -69,7 +115,9 @@ if CommandLine.arguments.contains("--probe") {
             print("\(snap.providerName) status: \(statusDesc)\(planText)")
             for b in snap.activeBuckets(asOf: now) {
                 let reset = PulseFormatting.formatResetCountdown(to: b.resetAt, from: now, language: .english) ?? "-"
-                print(String(format: "  - [%@] %@: %.0f%% (reset: %@)", b.group, b.label, b.remainingPercent, reset))
+                let safeGroup = sanitizeProbeField(b.group)
+                let safeLabel = sanitizeProbeField(b.label, maxLength: 32)
+                print(String(format: "  - [%@] %@: %.0f%% (reset: %@)", safeGroup, safeLabel, b.remainingPercent, reset))
             }
         }
 
@@ -79,9 +127,17 @@ if CommandLine.arguments.contains("--probe") {
     exit(0)
 }
 
-if let idx = CommandLine.arguments.firstIndex(of: "--render-preview"),
-   idx + 1 < CommandLine.arguments.count {
-    let outDir = URL(fileURLWithPath: CommandLine.arguments[idx + 1])
+if let idx = CommandLine.arguments.firstIndex(of: "--render-preview") {
+    guard idx + 1 < CommandLine.arguments.count else {
+        fputs("Usage: QuotaPulse --render-preview <output-dir>\n", stderr)
+        exit(1)
+    }
+    let rawPath = CommandLine.arguments[idx + 1]
+    guard !rawPath.isEmpty, !rawPath.hasPrefix("-") else {
+        fputs("Usage: QuotaPulse --render-preview <output-dir>\n", stderr)
+        exit(1)
+    }
+    let outDir = URL(fileURLWithPath: rawPath)
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     Task { @MainActor in

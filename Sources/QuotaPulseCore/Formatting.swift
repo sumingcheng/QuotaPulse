@@ -3,26 +3,28 @@ import Foundation
 public enum PulseFormatting {
     private static let maxRepresentableDeltaSeconds: Double = 365.0 * 100.0 * 86_400.0
 
+    private static func formatTenths(_ value: Double) -> String {
+        let tenths = Int64((value * 10.0).rounded(.toNearestOrEven))
+        return "\(tenths / 10).\(tenths % 10)"
+    }
+
     /// Formats bytes as gigabytes with 1 decimal place (e.g. "18.4 GB").
     public static func formatGB(_ bytes: UInt64, compact: Bool = false) -> String {
-        let gb = Double(bytes) / 1_073_741_824.0
-        if compact {
-            return String(format: "%.1fG", gb)
-        }
-        return String(format: "%.1f GB", gb)
+        let num = formatTenths(Double(bytes) / 1_073_741_824.0)
+        return compact ? "\(num)G" : "\(num) GB"
     }
 
     /// Compact "used/totalG" ratio for tight tiles (e.g. "12.5/16G"), omitting ".0" on whole totals.
     public static func formatMemoryRatio(usedBytes: UInt64, totalBytes: UInt64) -> String {
-        let usedGB = Double(usedBytes) / 1_073_741_824.0
+        let usedStr = formatTenths(Double(usedBytes) / 1_073_741_824.0)
         let totalGB = Double(totalBytes) / 1_073_741_824.0
         let totalStr: String
         if abs(totalGB - totalGB.rounded()) < 0.05 {
-            totalStr = "\(Int(totalGB.rounded()))G"
+            totalStr = "\(Int64(totalGB.rounded()))G"
         } else {
-            totalStr = String(format: "%.1fG", totalGB)
+            totalStr = "\(formatTenths(totalGB))G"
         }
-        return String(format: "%.1f/%@", usedGB, totalStr)
+        return "\(usedStr)/\(totalStr)"
     }
 
     /// Formats a future reset timestamp as a concise relative countdown (e.g. "2h 54m", "4d 18h").
@@ -93,30 +95,39 @@ public enum PulseFormatting {
             memText = formatGB(system.memory.usedBytes, compact: true)
         }
 
-        let visible = providers.filter(\.isVisibleInUI)
-        let providerParts: [String] = visible.flatMap { p -> [String] in
+        var providerParts: [String] = []
+        providerParts.reserveCapacity(providers.count + 1)
+
+        for p in providers where p.isVisibleInUI {
             if style == .icon, p.shortCode == "AGY", p.status == .ok {
-                let active = p.activeBuckets(asOf: now)
                 var groupOrder: [String] = []
-                for b in active where !groupOrder.contains(b.group) {
-                    groupOrder.append(b.group)
+                var groupMin: [String: Double] = [:]
+                for b in p.buckets where !b.isExpired(asOf: now) {
+                    if let cur = groupMin[b.group] {
+                        if b.remainingPercent < cur {
+                            groupMin[b.group] = b.remainingPercent
+                        }
+                    } else {
+                        groupOrder.append(b.group)
+                        groupMin[b.group] = b.remainingPercent
+                    }
                 }
                 if groupOrder.count > 1 {
-                    return groupOrder.compactMap { grp in
-                        guard let minPct = active.filter({ $0.group == grp }).map(\.remainingPercent).min() else {
-                            return nil
+                    for grp in groupOrder {
+                        if let minPct = groupMin[grp] {
+                            providerParts.append("\(L10n.agyGroupPrefix(grp, language)) \(Int(minPct.rounded()))%")
                         }
-                        return "\(L10n.agyGroupPrefix(grp, language)) \(Int(minPct.rounded()))%"
                     }
+                    continue
                 }
             }
             let val = p.headlineRemainingPercent(asOf: now).map { "\($0)%" } ?? "--"
             switch style {
             case .compact:
                 let initial = p.shortCode == "CDX" ? "X" : String(p.shortCode.prefix(1))
-                return ["\(initial) \(val)"]
+                providerParts.append("\(initial) \(val)")
             default:
-                return ["\(p.shortCode) \(val)"]
+                providerParts.append("\(p.shortCode) \(val)")
             }
         }
 

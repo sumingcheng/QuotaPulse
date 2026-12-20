@@ -5,12 +5,94 @@ import QuotaPulseCore
 /// Avoids SwiftUI layout overhead in the status bar so ticks cost virtually zero CPU.
 @MainActor
 enum StatusBarRenderer {
+    private enum AlertTone: Equatable {
+        case normal
+        case warning
+        case critical
+        case muted
+
+        var color: NSColor {
+            switch self {
+            case .normal: return .labelColor
+            case .warning: return .systemOrange
+            case .critical: return .systemRed
+            case .muted: return .tertiaryLabelColor
+            }
+        }
+    }
+
+    private enum BrandMarkState: Equatable {
+        case normal
+        case warning
+        case critical
+    }
+
+    private struct RenderedProviderItem: Equatable {
+        let tag: String
+        let text: String
+        let tone: AlertTone
+    }
+
+    private enum RenderSignature: Equatable {
+        case icon(BrandMarkState)
+        case stacked(
+            cpuText: String,
+            cpuTone: AlertTone,
+            memText: String,
+            memTone: AlertTone,
+            memoryUnit: MemoryDisplayUnit,
+            items: [RenderedProviderItem]
+        )
+        case singleLine(
+            isCompact: Bool,
+            cpuText: String,
+            cpuTone: AlertTone,
+            memText: String,
+            memTone: AlertTone,
+            items: [RenderedProviderItem]
+        )
+    }
+
     private static let tagFont = NSFont.systemFont(ofSize: 9.5, weight: .semibold)
     private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 12.0, weight: .medium)
     private static let sepFont = NSFont.systemFont(ofSize: 10.5, weight: .regular)
 
     private static let stackedTagFont = NSFont.systemFont(ofSize: 7.0, weight: .bold)
     private static let stackedValueFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
+
+    private static let emptyAttributedTitle = NSAttributedString(string: "")
+
+    private static let tagAttrs: [NSAttributedString.Key: Any] = [
+        .font: tagFont,
+        .foregroundColor: NSColor.secondaryLabelColor,
+        .baselineOffset: 0.7
+    ]
+    private static let sepAttrs: [NSAttributedString.Key: Any] = [
+        .font: sepFont,
+        .foregroundColor: NSColor.tertiaryLabelColor
+    ]
+    private static let stackedTagAttrs: [NSAttributedString.Key: Any] = [
+        .font: stackedTagFont,
+        .foregroundColor: NSColor.secondaryLabelColor
+    ]
+
+    private static let valueAttrsNormal: [NSAttributedString.Key: Any] = [.font: valueFont, .foregroundColor: NSColor.labelColor]
+    private static let valueAttrsWarning: [NSAttributedString.Key: Any] = [.font: valueFont, .foregroundColor: NSColor.systemOrange]
+    private static let valueAttrsCritical: [NSAttributedString.Key: Any] = [.font: valueFont, .foregroundColor: NSColor.systemRed]
+    private static let valueAttrsMuted: [NSAttributedString.Key: Any] = [.font: valueFont, .foregroundColor: NSColor.tertiaryLabelColor]
+
+    private static let stackedValueAttrsNormal: [NSAttributedString.Key: Any] = [.font: stackedValueFont, .foregroundColor: NSColor.labelColor]
+    private static let stackedValueAttrsWarning: [NSAttributedString.Key: Any] = [.font: stackedValueFont, .foregroundColor: NSColor.systemOrange]
+    private static let stackedValueAttrsCritical: [NSAttributedString.Key: Any] = [.font: stackedValueFont, .foregroundColor: NSColor.systemRed]
+    private static let stackedValueAttrsMuted: [NSAttributedString.Key: Any] = [.font: stackedValueFont, .foregroundColor: NSColor.tertiaryLabelColor]
+
+    private static let normalBrandMarkImage = makeBrandMarkImage(alertColor: nil)
+    private static let warningBrandMarkImage = makeBrandMarkImage(alertColor: .systemOrange)
+    private static let criticalBrandMarkImage = makeBrandMarkImage(alertColor: .systemRed)
+
+    private static var lastButtonID: ObjectIdentifier?
+    private static var lastTooltip: String?
+    private static var lastSignature: RenderSignature?
 
     static func apply(
         to button: NSStatusBarButton,
@@ -20,37 +102,108 @@ enum StatusBarRenderer {
         memoryUnit: MemoryDisplayUnit,
         language: ResolvedLanguage
     ) {
+        let now = Date()
         let visible = providers.filter(\.isVisibleInUI)
+        let buttonID = ObjectIdentifier(button)
+        let isSameButton = (buttonID == lastButtonID)
 
-        button.toolTip = PulseFormatting.menuBarSummaryText(
+        let tooltip = PulseFormatting.menuBarSummaryText(
             system: system,
             providers: visible,
             style: .icon,
             memoryUnit: memoryUnit,
-            language: language
+            language: language,
+            asOf: now
         )
+        if !isSameButton || tooltip != lastTooltip {
+            button.toolTip = tooltip
+            lastTooltip = tooltip
+        }
 
         switch style {
         case .icon:
-            button.attributedTitle = NSAttributedString(string: "")
-            button.imagePosition = .imageOnly
-            button.image = renderSingleIconImage(system: system, providers: visible)
+            let state = brandMarkState(system: system, visibleProviders: visible, asOf: now)
+            let sig = RenderSignature.icon(state)
+            guard !isSameButton || sig != lastSignature else { return }
+            lastButtonID = buttonID
+            lastSignature = sig
+
+            if !button.attributedTitle.string.isEmpty {
+                button.attributedTitle = emptyAttributedTitle
+            }
+            if button.imagePosition != .imageOnly {
+                button.imagePosition = .imageOnly
+            }
+            let image = cachedBrandMarkImage(for: state)
+            if button.image !== image {
+                button.image = image
+            }
+
         case .stacked:
-            button.attributedTitle = NSAttributedString(string: "")
-            button.imagePosition = .imageOnly
-            button.image = renderStackedImage(
-                system: system,
-                providers: visible,
-                memoryUnit: memoryUnit
+            let cpuText = "\(Int(system.cpu.totalPercent.rounded()))%"
+            let cpuTone = usageTone(percent: system.cpu.totalPercent, warnAt: 78, critAt: 92)
+            let memText = formattedMemoryText(system.memory, unit: memoryUnit)
+            let memTone = memoryTone(memory: system.memory)
+            let items = buildProviderItems(visibleProviders: visible, compact: false, asOf: now)
+            let sig = RenderSignature.stacked(
+                cpuText: cpuText,
+                cpuTone: cpuTone,
+                memText: memText,
+                memTone: memTone,
+                memoryUnit: memoryUnit,
+                items: items
             )
+            guard !isSameButton || sig != lastSignature else { return }
+            lastButtonID = buttonID
+            lastSignature = sig
+
+            if !button.attributedTitle.string.isEmpty {
+                button.attributedTitle = emptyAttributedTitle
+            }
+            if button.imagePosition != .imageOnly {
+                button.imagePosition = .imageOnly
+            }
+            button.image = renderStackedImage(
+                cpuText: cpuText,
+                cpuTone: cpuTone,
+                memText: memText,
+                memTone: memTone,
+                memoryUnit: memoryUnit,
+                items: items
+            )
+
         case .standard, .compact:
-            button.image = nil
-            button.imagePosition = .noImage
+            let isCompact = (style == .compact)
+            let cpuText = "\(Int(system.cpu.totalPercent.rounded()))%"
+            let cpuTone = usageTone(percent: system.cpu.totalPercent, warnAt: 78, critAt: 92)
+            let memText = formattedMemoryText(system.memory, unit: memoryUnit)
+            let memTone = memoryTone(memory: system.memory)
+            let items = buildProviderItems(visibleProviders: visible, compact: isCompact, asOf: now)
+            let sig = RenderSignature.singleLine(
+                isCompact: isCompact,
+                cpuText: cpuText,
+                cpuTone: cpuTone,
+                memText: memText,
+                memTone: memTone,
+                items: items
+            )
+            guard !isSameButton || sig != lastSignature else { return }
+            lastButtonID = buttonID
+            lastSignature = sig
+
+            if button.image != nil {
+                button.image = nil
+            }
+            if button.imagePosition != .noImage {
+                button.imagePosition = .noImage
+            }
             button.attributedTitle = renderSingleLine(
-                system: system,
-                providers: visible,
-                style: style,
-                memoryUnit: memoryUnit
+                isCompact: isCompact,
+                cpuText: cpuText,
+                cpuTone: cpuTone,
+                memText: memText,
+                memTone: memTone,
+                items: items
             )
         }
     }
@@ -61,13 +214,28 @@ enum StatusBarRenderer {
         system: SystemSnapshot,
         providers: [ProviderQuotaSnapshot]
     ) -> NSImage {
-        let alertColor = overallAlertColor(system: system, providers: providers)
-        return renderBrandMarkImage(alertColor: alertColor)
+        let state = brandMarkState(system: system, visibleProviders: providers.filter(\.isVisibleInUI), asOf: Date())
+        return cachedBrandMarkImage(for: state)
     }
 
     /// Bespoke vector icon: crisp 275° rounded ring + floating spark dot nested at 45° top-right.
     /// Pure monochrome template when healthy; the nested dot itself tints orange/red on alert.
     static func renderBrandMarkImage(alertColor: NSColor?) -> NSImage {
+        if alertColor == nil { return normalBrandMarkImage }
+        if alertColor == .systemOrange { return warningBrandMarkImage }
+        if alertColor == .systemRed { return criticalBrandMarkImage }
+        return makeBrandMarkImage(alertColor: alertColor)
+    }
+
+    private static func cachedBrandMarkImage(for state: BrandMarkState) -> NSImage {
+        switch state {
+        case .normal: return normalBrandMarkImage
+        case .warning: return warningBrandMarkImage
+        case .critical: return criticalBrandMarkImage
+        }
+    }
+
+    private static func makeBrandMarkImage(alertColor: NSColor?) -> NSImage {
         let canvasSize = NSSize(width: 18, height: 18)
         let img = NSImage(size: canvasSize, flipped: false) { rect in
             let center = NSPoint(x: rect.midX, y: rect.midY)
@@ -111,22 +279,29 @@ enum StatusBarRenderer {
         return img
     }
 
-    private static func overallAlertColor(
+    private static func brandMarkState(
         system: SystemSnapshot,
-        providers: [ProviderQuotaSnapshot]
-    ) -> NSColor? {
-        let minQuota = providers
-            .filter(\.isVisibleInUI)
-            .compactMap(\.headlineRemainingPercent)
-            .min()
+        visibleProviders: [ProviderQuotaSnapshot],
+        asOf now: Date
+    ) -> BrandMarkState {
+        var minQuota: Int?
+        for provider in visibleProviders {
+            if let pct = provider.headlineRemainingPercent(asOf: now) {
+                if let current = minQuota {
+                    if pct < current { minQuota = pct }
+                } else {
+                    minQuota = pct
+                }
+            }
+        }
 
         if system.cpu.totalPercent >= 92 || system.memory.pressure == .critical || (minQuota ?? 100) <= 10 {
-            return .systemRed
+            return .critical
         }
-        if system.cpu.totalPercent >= 85 || (minQuota ?? 100) <= 20 {
-            return .systemOrange
+        if system.cpu.totalPercent >= 85 || system.memory.pressure == .warning || (minQuota ?? 100) <= 20 {
+            return .warning
         }
-        return nil
+        return .normal
     }
 
     // MARK: - Dual-Row Stacked Image (~98pt for 2 providers, auto-scales for 1–3 providers)
@@ -136,21 +311,26 @@ enum StatusBarRenderer {
         providers: [ProviderQuotaSnapshot],
         memoryUnit: MemoryDisplayUnit
     ) -> NSImage {
-        let cpuText = "\(Int(system.cpu.totalPercent.rounded()))%"
-        let cpuColor = usageValueColor(percent: system.cpu.totalPercent, warnAt: 78, critAt: 92)
+        let now = Date()
+        return renderStackedImage(
+            cpuText: "\(Int(system.cpu.totalPercent.rounded()))%",
+            cpuTone: usageTone(percent: system.cpu.totalPercent, warnAt: 78, critAt: 92),
+            memText: formattedMemoryText(system.memory, unit: memoryUnit),
+            memTone: memoryTone(memory: system.memory),
+            memoryUnit: memoryUnit,
+            items: buildProviderItems(visibleProviders: providers.filter(\.isVisibleInUI), compact: false, asOf: now)
+        )
+    }
 
-        let memText: String
-        switch memoryUnit {
-        case .percent:
-            memText = "\(Int(system.memory.usedPercent.rounded()))%"
-        case .gigabytes:
-            memText = PulseFormatting.formatGB(system.memory.usedBytes, compact: true)
-        }
-        let memColor = memoryValueColor(memory: system.memory)
-
-        let active = providers.filter(\.isVisibleInUI)
-        let quotaCols = Int(ceil(Double(active.count) / 2.0))
-
+    private static func renderStackedImage(
+        cpuText: String,
+        cpuTone: AlertTone,
+        memText: String,
+        memTone: AlertTone,
+        memoryUnit: MemoryDisplayUnit,
+        items: [RenderedProviderItem]
+    ) -> NSImage {
+        let quotaCols = (items.count + 1) / 2
         let leftColWidth: CGFloat = (memoryUnit == .gigabytes) ? 51 : 43
         let quotaColWidth: CGFloat = 43
         let dividerGap: CGFloat = 8
@@ -164,28 +344,23 @@ enum StatusBarRenderer {
         let totalHeight: CGFloat = 22
 
         let image = NSImage(size: NSSize(width: totalWidth, height: totalHeight), flipped: true) { rect in
-            let tagColor = NSColor.secondaryLabelColor
-
             // Left column: Hardware (CPU / MEM)
-            drawStackedCell(tag: "CPU", value: cpuText, tagColor: tagColor, valueColor: cpuColor, x: padX, y: 0.5, width: leftColWidth)
-            drawStackedCell(tag: "MEM", value: memText, tagColor: tagColor, valueColor: memColor, x: padX, y: 11.0, width: leftColWidth)
+            drawStackedCell(tag: "CPU", value: cpuText, valueTone: cpuTone, x: padX, y: 0.5, width: leftColWidth)
+            drawStackedCell(tag: "MEM", value: memText, valueTone: memTone, x: padX, y: 11.0, width: leftColWidth)
 
-            guard !active.isEmpty else { return true }
+            guard !items.isEmpty else { return true }
 
             let divX = padX + leftColWidth + (dividerGap / 2.0)
             NSColor.tertiaryLabelColor.withAlphaComponent(0.45).setFill()
             NSRect(x: divX, y: 3.5, width: 0.75, height: rect.height - 7.0).fill()
 
             let baseX = padX + leftColWidth + dividerGap
-            for (idx, provider) in active.enumerated() {
+            for (idx, item) in items.enumerated() {
                 let col = idx / 2
                 let row = idx % 2
                 let x = baseX + CGFloat(col) * (quotaColWidth + colGap)
                 let y: CGFloat = (row == 0) ? 0.5 : 11.0
-                let pct = provider.headlineRemainingPercent
-                let text = pct.map { "\($0)%" } ?? (provider.status == .loading ? "…" : "--")
-                let color = quotaValueColor(remainingPercent: pct, status: provider.status)
-                drawStackedCell(tag: provider.shortCode, value: text, tagColor: tagColor, valueColor: color, x: x, y: y, width: quotaColWidth)
+                drawStackedCell(tag: item.tag, value: item.text, valueTone: item.tone, x: x, y: y, width: quotaColWidth)
             }
 
             return true
@@ -198,20 +373,13 @@ enum StatusBarRenderer {
     private static func drawStackedCell(
         tag: String,
         value: String,
-        tagColor: NSColor,
-        valueColor: NSColor,
+        valueTone: AlertTone,
         x: CGFloat,
         y: CGFloat,
         width: CGFloat
     ) {
-        let tagAttr = NSAttributedString(
-            string: tag,
-            attributes: [.font: stackedTagFont, .foregroundColor: tagColor]
-        )
-        let valAttr = NSAttributedString(
-            string: value,
-            attributes: [.font: stackedValueFont, .foregroundColor: valueColor]
-        )
+        let tagAttr = NSAttributedString(string: tag, attributes: stackedTagAttrs)
+        let valAttr = NSAttributedString(string: value, attributes: stackedValueAttributes(for: valueTone))
 
         let valSize = valAttr.size()
         tagAttr.draw(at: NSPoint(x: x, y: y + 1.4))
@@ -226,40 +394,36 @@ enum StatusBarRenderer {
         style: MenuBarStyle,
         memoryUnit: MemoryDisplayUnit
     ) -> NSAttributedString {
-        let result = NSMutableAttributedString()
-
-        let cpuVal = Int(system.cpu.totalPercent.rounded())
-        let cpuText = "\(cpuVal)%"
-        let cpuColor = usageValueColor(percent: system.cpu.totalPercent, warnAt: 78, critAt: 92)
-
-        let memText: String
-        switch memoryUnit {
-        case .percent:
-            memText = "\(Int(system.memory.usedPercent.rounded()))%"
-        case .gigabytes:
-            memText = PulseFormatting.formatGB(system.memory.usedBytes, compact: true)
-        }
-        let memColor = memoryValueColor(memory: system.memory)
-
+        let now = Date()
         let isCompact = (style == .compact)
+        return renderSingleLine(
+            isCompact: isCompact,
+            cpuText: "\(Int(system.cpu.totalPercent.rounded()))%",
+            cpuTone: usageTone(percent: system.cpu.totalPercent, warnAt: 78, critAt: 92),
+            memText: formattedMemoryText(system.memory, unit: memoryUnit),
+            memTone: memoryTone(memory: system.memory),
+            items: buildProviderItems(visibleProviders: providers.filter(\.isVisibleInUI), compact: isCompact, asOf: now)
+        )
+    }
+
+    private static func renderSingleLine(
+        isCompact: Bool,
+        cpuText: String,
+        cpuTone: AlertTone,
+        memText: String,
+        memTone: AlertTone,
+        items: [RenderedProviderItem]
+    ) -> NSAttributedString {
+        let result = NSMutableAttributedString()
         let separator = isCompact ? " · " : "  "
 
-        appendMetric(into: result, tag: isCompact ? "C" : "CPU", value: cpuText, valueColor: cpuColor)
+        appendMetric(into: result, tag: isCompact ? "C" : "CPU", value: cpuText, tone: cpuTone)
         appendSeparator(into: result, text: separator)
-        appendMetric(into: result, tag: isCompact ? "M" : "MEM", value: memText, valueColor: memColor)
+        appendMetric(into: result, tag: isCompact ? "M" : "MEM", value: memText, tone: memTone)
 
-        for provider in providers.filter(\.isVisibleInUI) {
+        for item in items {
             appendSeparator(into: result, text: separator)
-            let pct = provider.headlineRemainingPercent
-            let text = pct.map { "\($0)%" } ?? (provider.status == .loading ? "…" : "--")
-            let color = quotaValueColor(remainingPercent: pct, status: provider.status)
-            let tag: String
-            if isCompact {
-                tag = (provider.shortCode == "CDX") ? "X" : String(provider.shortCode.prefix(1))
-            } else {
-                tag = provider.shortCode
-            }
-            appendMetric(into: result, tag: tag, value: text, valueColor: color)
+            appendMetric(into: result, tag: item.tag, value: item.text, tone: item.tone)
         }
 
         return result
@@ -269,58 +433,90 @@ enum StatusBarRenderer {
         into target: NSMutableAttributedString,
         tag: String,
         value: String,
-        valueColor: NSColor
+        tone: AlertTone
     ) {
-        let tagAttrs: [NSAttributedString.Key: Any] = [
-            .font: tagFont,
-            .foregroundColor: NSColor.secondaryLabelColor,
-            .baselineOffset: 0.7
-        ]
-        let valueAttrs: [NSAttributedString.Key: Any] = [
-            .font: valueFont,
-            .foregroundColor: valueColor
-        ]
-
-        target.append(NSAttributedString(string: tag + " ", attributes: tagAttrs))
-        target.append(NSAttributedString(string: value, attributes: valueAttrs))
+        target.append(NSAttributedString(string: "\(tag) ", attributes: tagAttrs))
+        target.append(NSAttributedString(string: value, attributes: valueAttributes(for: tone)))
     }
 
     private static func appendSeparator(into target: NSMutableAttributedString, text: String) {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: sepFont,
-            .foregroundColor: NSColor.tertiaryLabelColor
-        ]
-        target.append(NSAttributedString(string: text, attributes: attrs))
+        target.append(NSAttributedString(string: text, attributes: sepAttrs))
     }
 
-    private static func usageValueColor(percent: Double, warnAt: Double, critAt: Double) -> NSColor {
-        if percent >= critAt { return .systemRed }
-        if percent >= warnAt { return .systemOrange }
-        return .labelColor
-    }
-
-    private static func memoryValueColor(memory: MemoryMetrics) -> NSColor {
-        switch memory.pressure {
-        case .critical:
-            return .systemRed
-        case .warning:
-            return .systemOrange
-        case .normal:
-            return usageValueColor(percent: memory.usedPercent, warnAt: 85, critAt: 94)
+    private static func valueAttributes(for tone: AlertTone) -> [NSAttributedString.Key: Any] {
+        switch tone {
+        case .normal: return valueAttrsNormal
+        case .warning: return valueAttrsWarning
+        case .critical: return valueAttrsCritical
+        case .muted: return valueAttrsMuted
         }
     }
 
-    private static func quotaValueColor(remainingPercent: Int?, status: QuotaProviderStatus) -> NSColor {
+    private static func stackedValueAttributes(for tone: AlertTone) -> [NSAttributedString.Key: Any] {
+        switch tone {
+        case .normal: return stackedValueAttrsNormal
+        case .warning: return stackedValueAttrsWarning
+        case .critical: return stackedValueAttrsCritical
+        case .muted: return stackedValueAttrsMuted
+        }
+    }
+
+    private static func formattedMemoryText(_ memory: MemoryMetrics, unit: MemoryDisplayUnit) -> String {
+        switch unit {
+        case .percent:
+            return "\(Int(memory.usedPercent.rounded()))%"
+        case .gigabytes:
+            return PulseFormatting.formatGB(memory.usedBytes, compact: true)
+        }
+    }
+
+    private static func buildProviderItems(
+        visibleProviders: [ProviderQuotaSnapshot],
+        compact: Bool,
+        asOf now: Date
+    ) -> [RenderedProviderItem] {
+        visibleProviders.map { provider in
+            let pct = provider.headlineRemainingPercent(asOf: now)
+            let text = pct.map { "\($0)%" } ?? (provider.status == .loading ? "…" : "--")
+            let tone = quotaTone(remainingPercent: pct, status: provider.status)
+            let tag: String
+            if compact {
+                tag = (provider.shortCode == "CDX") ? "X" : String(provider.shortCode.prefix(1))
+            } else {
+                tag = provider.shortCode
+            }
+            return RenderedProviderItem(tag: tag, text: text, tone: tone)
+        }
+    }
+
+    private static func usageTone(percent: Double, warnAt: Double, critAt: Double) -> AlertTone {
+        if percent >= critAt { return .critical }
+        if percent >= warnAt { return .warning }
+        return .normal
+    }
+
+    private static func memoryTone(memory: MemoryMetrics) -> AlertTone {
+        switch memory.pressure {
+        case .critical:
+            return .critical
+        case .warning:
+            return .warning
+        case .normal:
+            return usageTone(percent: memory.usedPercent, warnAt: 85, critAt: 94)
+        }
+    }
+
+    private static func quotaTone(remainingPercent: Int?, status: QuotaProviderStatus) -> AlertTone {
         if let pct = remainingPercent {
-            if pct <= 10 { return .systemRed }
-            if pct <= 25 { return .systemOrange }
-            return .labelColor
+            if pct <= 10 { return .critical }
+            if pct <= 25 { return .warning }
+            return .normal
         }
         switch status {
         case .error:
-            return .systemOrange
+            return .warning
         default:
-            return .tertiaryLabelColor
+            return .muted
         }
     }
 }

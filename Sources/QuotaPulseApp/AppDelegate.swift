@@ -10,13 +10,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var popover: NSPopover?
     private var store: MonitorStore?
     private var wakeObserver: NSObjectProtocol?
-    private let defaultPopoverSize = NSSize(width: 372, height: 111)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Prevent duplicate menu bar icons if launched more than once
+        // Prevent duplicate menu bar icons if launched more than once (deterministic tie-break avoids mutual exit).
         if let bundleId = Bundle.main.bundleIdentifier {
+            let current = NSRunningApplication.current
+            let currentPID = current.processIdentifier
+            let currentLaunch = current.launchDate ?? .distantFuture
             let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
-            if running.count > 1 {
+            let hasOlderInstance = running.contains { other in
+                guard other.processIdentifier != currentPID, !other.isTerminated else { return false }
+                let otherLaunch = other.launchDate ?? .distantFuture
+                if otherLaunch != currentLaunch {
+                    return otherLaunch < currentLaunch
+                }
+                return other.processIdentifier < currentPID
+            }
+            if hasOlderInstance {
                 NSApp.terminate(nil)
                 return
             }
@@ -35,7 +45,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             button.target = self
             button.action = #selector(handleStatusItemClick(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.toolTip = "QuotaPulse — CPU · 内存 · agy · codex"
         }
 
         store.onStatusBarNeedsUpdate = { [weak self] in
@@ -110,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             created.behavior = .transient
             created.animates = true
             created.delegate = self
-            created.contentSize = defaultPopoverSize
+            created.contentSize = PopoverView.preferredCollapsedSize(for: store)
 
             let hosting = NSHostingController(
                 rootView: PopoverView(
@@ -129,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         store.setPopoverOpen(true)
         pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         pop.contentViewController?.view.window?.makeKey()
     }
 
@@ -157,6 +166,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         store?.setPopoverOpen(false)
+        // Release the hidden SwiftUI NSHostingController + CoreAnimation buffers while closed
+        // so idle RSS stays minimal and zero SwiftUI body updates fire in the background.
+        popover = nil
     }
 
     private func showContextMenu(anchor button: NSStatusBarButton) {
@@ -283,7 +295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             alert.informativeText = L10n.launchAtLoginErrorAlertBody(lang)
             alert.addButton(withTitle: L10n.openLoginItemsTitle(lang))
             alert.addButton(withTitle: L10n.okButtonTitle(lang))
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
             if alert.runModal() == .alertFirstButtonReturn {
                 SMAppService.openSystemSettingsLoginItems()
             }

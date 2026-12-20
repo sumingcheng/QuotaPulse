@@ -4,12 +4,16 @@ import Foundation
 /// High-performance, allocation-minimal macOS CPU & Memory monitor using Mach kernel C APIs directly.
 /// Acquires one Mach host port send-right for the lifetime of the monitor and releases it cleanly in `deinit`.
 public final class SystemMonitor: @unchecked Sendable {
+    private typealias RawCPUTicks = (user: UInt32, system: UInt32, nice: UInt32, idle: UInt32)
+
     private let lock = NSLock()
     private let hostPort: host_t
-    private var previousTicks: (user: UInt64, system: UInt64, nice: UInt64, idle: UInt64)?
+    private var previousTicks: RawCPUTicks?
+    private var lastCPUUsage: (total: Double, user: Double, system: Double, idle: Double)?
     private let totalPhysicalMemory: UInt64
     private let pageSize: UInt64
     private let coreCount: Int
+    private let pressureMIB: [Int32]
 
     public init() {
         self.hostPort = mach_host_self()
@@ -21,6 +25,15 @@ public final class SystemMonitor: @unchecked Sendable {
             self.pageSize = UInt64(vmPageSize)
         } else {
             self.pageSize = 16384 // Apple Silicon default fallback
+        }
+
+        // Pre-resolve sysctl MIB OID once to skip kernel name-tree lookup on every sample.
+        var mibBuffer = [Int32](repeating: 0, count: 8)
+        var mibLen = mibBuffer.count
+        if sysctlnametomib("kern.memorystatus_vm_pressure_level", &mibBuffer, &mibLen) == 0, mibLen > 0 {
+            self.pressureMIB = Array(mibBuffer.prefix(mibLen))
+        } else {
+            self.pressureMIB = []
         }
 
         // Prime CPU tick baseline under lock
@@ -41,7 +54,7 @@ public final class SystemMonitor: @unchecked Sendable {
         return SystemSnapshot(cpu: cpu, memory: memory, timestamp: Date())
     }
 
-    // MARK: - CPU (Mach host_processor_info, serialized tick capture + baseline update)
+    // MARK: - CPU (Mach host_statistics HOST_CPU_LOAD_INFO — zero VM page allocations per sample)
 
     private func sampleCPU() -> CPUMetrics {
         let loads = readLoadAverages()
@@ -52,32 +65,36 @@ public final class SystemMonitor: @unchecked Sendable {
         if let current {
             previousTicks = current
         }
+        let cachedUsage = lastCPUUsage
         lock.unlock()
 
         guard let current, let prev else {
             return CPUMetrics(
-                totalPercent: 0,
-                userPercent: 0,
-                systemPercent: 0,
-                idlePercent: 100,
+                totalPercent: cachedUsage?.total ?? 0,
+                userPercent: cachedUsage?.user ?? 0,
+                systemPercent: cachedUsage?.system ?? 0,
+                idlePercent: cachedUsage?.idle ?? 100,
                 coreCount: coreCount,
                 loadAvg1m: loads.0,
                 loadAvg5m: loads.1
             )
         }
 
-        let userDelta = current.user >= prev.user ? current.user - prev.user : 0
-        let sysDelta = current.system >= prev.system ? current.system - prev.system : 0
-        let niceDelta = current.nice >= prev.nice ? current.nice - prev.nice : 0
-        let idleDelta = current.idle >= prev.idle ? current.idle - prev.idle : 0
+        // 32-bit wrapping subtraction handles uptime counter rollover seamlessly across 2–15s intervals.
+        let userDelta = UInt64(current.user &- prev.user)
+        let sysDelta = UInt64(current.system &- prev.system)
+        let niceDelta = UInt64(current.nice &- prev.nice)
+        let idleDelta = UInt64(current.idle &- prev.idle)
 
         let totalDelta = userDelta + sysDelta + niceDelta + idleDelta
         guard totalDelta > 0 else {
+            // XNU caches HOST_CPU_LOAD_INFO for ~1s on non-platform binaries; preserve last valid CPU reading
+            // instead of flashing 0% when sampled twice within 1 second (e.g. popover click right after a tick).
             return CPUMetrics(
-                totalPercent: 0,
-                userPercent: 0,
-                systemPercent: 0,
-                idlePercent: 100,
+                totalPercent: cachedUsage?.total ?? 0,
+                userPercent: cachedUsage?.user ?? 0,
+                systemPercent: cachedUsage?.system ?? 0,
+                idlePercent: cachedUsage?.idle ?? 100,
                 coreCount: coreCount,
                 loadAvg1m: loads.0,
                 loadAvg5m: loads.1
@@ -90,6 +107,10 @@ public final class SystemMonitor: @unchecked Sendable {
         let idlePct = (Double(idleDelta) / dTotal) * 100.0
         let activePct = min(100.0, max(0.0, userPct + sysPct))
 
+        lock.lock()
+        lastCPUUsage = (total: activePct, user: userPct, system: sysPct, idle: idlePct)
+        lock.unlock()
+
         return CPUMetrics(
             totalPercent: activePct,
             userPercent: userPct,
@@ -101,52 +122,42 @@ public final class SystemMonitor: @unchecked Sendable {
         )
     }
 
-    private func readRawCPUTicksLocked() -> (user: UInt64, system: UInt64, nice: UInt64, idle: UInt64)? {
-        var numCPUs: natural_t = 0
-        var cpuInfo: processor_info_array_t?
-        var numCPUInfo: mach_msg_type_number_t = 0
-
-        let result = host_processor_info(
-            hostPort,
-            PROCESSOR_CPU_LOAD_INFO,
-            &numCPUs,
-            &cpuInfo,
-            &numCPUInfo
+    private func readRawCPUTicksLocked() -> RawCPUTicks? {
+        var cpuLoad = host_cpu_load_info_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<host_cpu_load_info_data_t>.stride / MemoryLayout<integer_t>.stride
         )
 
-        guard result == KERN_SUCCESS, let info = cpuInfo else {
+        let result = withUnsafeMutablePointer(to: &cpuLoad) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+                host_statistics(hostPort, HOST_CPU_LOAD_INFO, intPtr, &count)
+            }
+        }
+
+        guard result == KERN_SUCCESS else {
             return nil
         }
 
-        defer {
-            let size = vm_size_t(numCPUInfo) * vm_size_t(MemoryLayout<integer_t>.stride)
-            vm_deallocate(mach_task_self_, vm_address_t(bitPattern: info), size)
+        return withUnsafePointer(to: &cpuLoad.cpu_ticks) { ptr in
+            ptr.withMemoryRebound(to: natural_t.self, capacity: Int(CPU_STATE_MAX)) { ticks in
+                (
+                    user: ticks[Int(CPU_STATE_USER)],
+                    system: ticks[Int(CPU_STATE_SYSTEM)],
+                    nice: ticks[Int(CPU_STATE_NICE)],
+                    idle: ticks[Int(CPU_STATE_IDLE)]
+                )
+            }
         }
-
-        var user: UInt64 = 0
-        var system: UInt64 = 0
-        var nice: UInt64 = 0
-        var idle: UInt64 = 0
-
-        let stride = Int(CPU_STATE_MAX)
-        for i in 0..<Int(numCPUs) {
-            let base = i * stride
-            user &+= UInt64(UInt32(bitPattern: info[base + Int(CPU_STATE_USER)]))
-            system &+= UInt64(UInt32(bitPattern: info[base + Int(CPU_STATE_SYSTEM)]))
-            nice &+= UInt64(UInt32(bitPattern: info[base + Int(CPU_STATE_NICE)]))
-            idle &+= UInt64(UInt32(bitPattern: info[base + Int(CPU_STATE_IDLE)]))
-        }
-
-        return (user, system, nice, idle)
     }
 
     private func readLoadAverages() -> (Double, Double) {
-        var averages = [Double](repeating: 0.0, count: 3)
-        let count = getloadavg(&averages, 3)
-        if count >= 2 {
-            return (averages[0], averages[1])
+        var averages: (Double, Double, Double) = (0.0, 0.0, 0.0)
+        let count = withUnsafeMutablePointer(to: &averages) { ptr in
+            ptr.withMemoryRebound(to: Double.self, capacity: 3) { buf in
+                getloadavg(buf, 3)
+            }
         }
-        return (0, 0)
+        return count >= 2 ? (averages.0, averages.1) : (0, 0)
     }
 
     // MARK: - Memory (Mach host_statistics64 — Activity Monitor formula)
@@ -194,7 +205,15 @@ public final class SystemMonitor: @unchecked Sendable {
     private func readMemoryPressureLevel() -> MemoryPressureLevel {
         var level: Int32 = 1
         var size = MemoryLayout<Int32>.size
-        let status = sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0)
+        let status: Int32
+        if !pressureMIB.isEmpty {
+            status = pressureMIB.withUnsafeBufferPointer { buf in
+                guard let base = buf.baseAddress else { return -1 }
+                return sysctl(UnsafeMutablePointer(mutating: base), u_int(buf.count), &level, &size, nil, 0)
+            }
+        } else {
+            status = sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0)
+        }
         if status == 0, let parsed = MemoryPressureLevel(rawValue: Int(level)) {
             return parsed
         }

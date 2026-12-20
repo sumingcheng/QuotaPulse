@@ -1,17 +1,35 @@
 #!/usr/bin/env swift
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 
-guard CommandLine.arguments.count >= 2 else {
-    fputs("Usage: generate_icon.swift <output.iconset>\n", stderr)
+guard CommandLine.arguments.count == 2 else {
+    fputs("Usage: generate_icon.swift <path/to/AppIcon.iconset>\n", stderr)
     exit(1)
 }
 
-let iconsetPath = CommandLine.arguments[1]
+let rawIconsetPath = CommandLine.arguments[1]
+let iconsetURL = URL(fileURLWithPath: rawIconsetPath).standardizedFileURL
+let iconsetName = iconsetURL.lastPathComponent
+guard !rawIconsetPath.isEmpty,
+      iconsetURL.path != "/",
+      iconsetName.hasSuffix(".iconset"),
+      iconsetName.count > ".iconset".count else {
+    fputs("ERROR: Output path must end with a non-empty '<name>.iconset' directory name: \(rawIconsetPath)\n", stderr)
+    exit(1)
+}
+
+var existingStat = stat()
+if lstat(iconsetURL.path, &existingStat) == 0 {
+    guard (existingStat.st_mode & S_IFMT) == S_IFDIR else {
+        fputs("ERROR: Refusing to write to non-directory or symlink path: \(iconsetURL.path)\n", stderr)
+        exit(1)
+    }
+}
+
 let fm = FileManager.default
-try? fm.removeItem(atPath: iconsetPath)
-try fm.createDirectory(atPath: iconsetPath, withIntermediateDirectories: true)
+try fm.createDirectory(at: iconsetURL, withIntermediateDirectories: true)
 
 func renderIcon(pixelSize: Int) -> Data? {
     let size = CGFloat(pixelSize)
@@ -29,6 +47,7 @@ func renderIcon(pixelSize: Int) -> Data? {
     ) else { return nil }
 
     NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
     guard let ctx = NSGraphicsContext(bitmapImageRep: rep)?.cgContext else { return nil }
     NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
 
@@ -150,7 +169,6 @@ func renderIcon(pixelSize: Int) -> Data? {
     ctx.strokePath()
 
     ctx.restoreGState()
-    NSGraphicsContext.restoreGraphicsState()
 
     return rep.representation(using: .png, properties: [:])
 }
@@ -173,7 +191,12 @@ for (filename, px) in specs {
         fputs("Failed to render \(filename)\n", stderr)
         exit(1)
     }
-    let outURL = URL(fileURLWithPath: iconsetPath).appendingPathComponent(filename)
-    try png.write(to: outURL)
+    let outURL = iconsetURL.appendingPathComponent(filename)
+    var fileStat = stat()
+    if lstat(outURL.path, &fileStat) == 0, (fileStat.st_mode & S_IFMT) == S_IFLNK {
+        fputs("ERROR: Refusing to overwrite symlink at \(outURL.path)\n", stderr)
+        exit(1)
+    }
+    try png.write(to: outURL, options: .atomic)
 }
-print("Generated iconset at \(iconsetPath)")
+print("Generated iconset at \(iconsetURL.path)")

@@ -233,9 +233,17 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
     /// Headline remaining percentage shown in the menu bar and alert evaluation:
     /// lowest remaining percentage across currently active (unexpired) buckets.
     public func headlineRemainingPercent(asOf now: Date = Date()) -> Int? {
-        let active = activeBuckets(asOf: now)
-        guard !active.isEmpty, let minVal = active.map(\.remainingPercent).min() else { return nil }
-        return Int(minVal.rounded())
+        var minVal: Double?
+        for bucket in buckets where !bucket.isExpired(asOf: now) {
+            if let current = minVal {
+                if bucket.remainingPercent < current {
+                    minVal = bucket.remainingPercent
+                }
+            } else {
+                minVal = bucket.remainingPercent
+            }
+        }
+        return minVal.map { Int($0.rounded()) }
     }
 
     public var headlineRemainingPercent: Int? {
@@ -289,53 +297,48 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
 
         if shortCode == "AGY", groupOrder.count > 1 {
             var rings: [QuotaWindowRing] = []
-            for group in groupOrder {
+            rings.reserveCapacity(active.count)
+            let codePrefix = shortCode.lowercased()
+            for (groupIndex, group) in groupOrder.enumerated() {
                 let groupBuckets = active.filter { $0.group == group }
                 let groupPrefix = L10n.agyGroupPrefix(group, language)
                 let groupSlug = Self.slugify(group)
-
-                var grouped: [String: [QuotaBucket]] = [:]
-                var keyOrder: [String] = []
-                for bucket in groupBuckets {
-                    let key = Self.normalizedWindowKey(bucket.label)
-                    if grouped[key] == nil {
-                        keyOrder.append(key)
-                    }
-                    grouped[key, default: []].append(bucket)
-                }
-
-                let sortedKeys = keyOrder.sorted { lhs, rhs in
-                    let lr = Self.windowSortRank(lhs)
-                    let rr = Self.windowSortRank(rhs)
-                    if lr != rr { return lr < rr }
-                    return lhs < rhs
-                }
-
-                for key in sortedKeys {
-                    guard let items = grouped[key], !items.isEmpty else { continue }
-                    let tightest = Self.tightestBucket(in: items)
-                    let suffix = L10n.shortWindow(key, language)
-                    rings.append(
-                        QuotaWindowRing(
-                            id: "\(shortCode.lowercased())-\(groupSlug)-\(key)",
-                            windowKey: key,
-                            title: "\(groupPrefix) \(suffix)",
-                            remainingPercent: tightest?.remainingPercent,
-                            resetAt: tightest?.resetAt,
-                            detailBuckets: items,
-                            status: .ok
-                        )
-                    )
-                }
+                Self.appendWindowRings(
+                    for: groupBuckets,
+                    idPrefix: "\(codePrefix)-g\(groupIndex)-\(groupSlug)",
+                    titlePrefix: groupPrefix,
+                    language: language,
+                    into: &rings
+                )
             }
             return rings
         }
 
+        var rings: [QuotaWindowRing] = []
+        rings.reserveCapacity(active.count)
+        Self.appendWindowRings(
+            for: active,
+            idPrefix: shortCode.lowercased(),
+            titlePrefix: prefix,
+            language: language,
+            into: &rings
+        )
+        return rings
+    }
+
+    private static func appendWindowRings(
+        for buckets: [QuotaBucket],
+        idPrefix: String,
+        titlePrefix: String,
+        language: ResolvedLanguage,
+        into rings: inout [QuotaWindowRing]
+    ) {
         var grouped: [String: [QuotaBucket]] = [:]
         var keyOrder: [String] = []
+        keyOrder.reserveCapacity(buckets.count)
 
-        for bucket in active {
-            let key = Self.normalizedWindowKey(bucket.label)
+        for bucket in buckets {
+            let key = normalizedWindowKey(bucket.label)
             if grouped[key] == nil {
                 keyOrder.append(key)
             }
@@ -343,24 +346,26 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
         }
 
         let sortedKeys = keyOrder.sorted { lhs, rhs in
-            let lr = Self.windowSortRank(lhs)
-            let rr = Self.windowSortRank(rhs)
+            let lr = windowSortRank(lhs)
+            let rr = windowSortRank(rhs)
             if lr != rr { return lr < rr }
             return lhs < rhs
         }
 
-        return sortedKeys.compactMap { key -> QuotaWindowRing? in
-            guard let items = grouped[key], !items.isEmpty else { return nil }
-            let tightest = Self.tightestBucket(in: items)
+        for key in sortedKeys {
+            guard let items = grouped[key], !items.isEmpty else { continue }
+            let tightest = tightestBucket(in: items)
             let suffix = L10n.shortWindow(key, language)
-            return QuotaWindowRing(
-                id: "\(shortCode.lowercased())-\(key)",
-                windowKey: key,
-                title: "\(prefix) \(suffix)",
-                remainingPercent: tightest?.remainingPercent,
-                resetAt: tightest?.resetAt,
-                detailBuckets: items,
-                status: .ok
+            rings.append(
+                QuotaWindowRing(
+                    id: "\(idPrefix)-\(key)",
+                    windowKey: key,
+                    title: "\(titlePrefix) \(suffix)",
+                    remainingPercent: tightest?.remainingPercent,
+                    resetAt: tightest?.resetAt,
+                    detailBuckets: items,
+                    status: .ok
+                )
             )
         }
     }
@@ -381,9 +386,14 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
     private static func slugify(_ raw: String) -> String {
         let lower = raw.lowercased()
         var out = ""
+        out.reserveCapacity(lower.utf8.count)
         var prevDash = false
         for scalar in lower.unicodeScalars {
-            if CharacterSet.alphanumerics.contains(scalar) {
+            let v = scalar.value
+            let isAlnum = (v >= 0x30 && v <= 0x39)
+                || (v >= 0x61 && v <= 0x7A)
+                || (v >= 0x80 && (scalar.properties.isAlphabetic || scalar.properties.numericType != nil))
+            if isAlnum {
                 out.unicodeScalars.append(scalar)
                 prevDash = false
             } else if !prevDash && !out.isEmpty {
@@ -464,6 +474,143 @@ public enum TimestampGuard {
             return nil
         }
         return date
+    }
+
+    /// Allocation-free, thread-safe RFC 3339 / ISO 8601 internet date-time parser (up to 64 UTF-8 bytes).
+    /// Supports fractional seconds up to 9 digits (nanosecond precision into `Double`), `Z`/`z`, and
+    /// `±HH:MM` / `±HHMM` / `±HH` offsets without instantiating `ISO8601DateFormatter` on hot paths.
+    public static func parseISO8601(_ str: String) -> Date? {
+        let bytes = str.utf8
+        let count = bytes.count
+        guard count >= 20, count <= 64 else { return nil }
+
+        var idx = bytes.startIndex
+        let end = bytes.endIndex
+
+        @inline(__always)
+        func consumeDigit() -> Int? {
+            guard idx < end else { return nil }
+            let b = bytes[idx]
+            guard b >= 0x30, b <= 0x39 else { return nil }
+            idx = bytes.index(after: idx)
+            return Int(b - 0x30)
+        }
+
+        @inline(__always)
+        func consume2Digits() -> Int? {
+            guard let a = consumeDigit(), let b = consumeDigit() else { return nil }
+            return a * 10 + b
+        }
+
+        @inline(__always)
+        func consumeByte(_ expected: UInt8) -> Bool {
+            guard idx < end, bytes[idx] == expected else { return false }
+            idx = bytes.index(after: idx)
+            return true
+        }
+
+        guard let y1 = consumeDigit(), let y2 = consumeDigit(),
+              let y3 = consumeDigit(), let y4 = consumeDigit(),
+              consumeByte(0x2D), // '-'
+              let month = consume2Digits(),
+              consumeByte(0x2D), // '-'
+              let day = consume2Digits(),
+              idx < end, (bytes[idx] == 0x54 || bytes[idx] == 0x74) // 'T' or 't'
+        else {
+            return nil
+        }
+        idx = bytes.index(after: idx)
+
+        guard let hour = consume2Digits(),
+              consumeByte(0x3A), // ':'
+              let minute = consume2Digits(),
+              consumeByte(0x3A), // ':'
+              let second = consume2Digits()
+        else {
+            return nil
+        }
+
+        let year = y1 * 1000 + y2 * 100 + y3 * 10 + y4
+        guard month >= 1, month <= 12,
+              hour >= 0, hour <= 23,
+              minute >= 0, minute <= 59,
+              second >= 0, second <= 59 else {
+            return nil
+        }
+
+        let maxDay: Int
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12:
+            maxDay = 31
+        case 4, 6, 9, 11:
+            maxDay = 30
+        case 2:
+            let isLeap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+            maxDay = isLeap ? 29 : 28
+        default:
+            return nil
+        }
+        guard day >= 1, day <= maxDay else { return nil }
+
+        // Optional fractional seconds (e.g. `.123`, `.123456789`)
+        var fractionalSeconds = 0.0
+        if idx < end, bytes[idx] == 0x2E { // '.'
+            idx = bytes.index(after: idx)
+            guard let firstDigit = consumeDigit() else { return nil }
+            fractionalSeconds = Double(firstDigit) * 0.1
+            var scale = 0.01
+            var digitsRead = 1
+            while idx < end {
+                let b = bytes[idx]
+                guard b >= 0x30, b <= 0x39 else { break }
+                idx = bytes.index(after: idx)
+                if digitsRead < 9 {
+                    fractionalSeconds += Double(b - 0x30) * scale
+                    scale *= 0.1
+                }
+                digitsRead += 1
+            }
+        }
+
+        // Mandatory timezone designator (`Z`/`z` or `±HH:MM` / `±HHMM` / `±HH`)
+        guard idx < end else { return nil }
+        let tzByte = bytes[idx]
+        idx = bytes.index(after: idx)
+
+        let tzOffsetSeconds: Int
+        if tzByte == 0x5A || tzByte == 0x7A { // 'Z' or 'z'
+            guard idx == end else { return nil }
+            tzOffsetSeconds = 0
+        } else if tzByte == 0x2B || tzByte == 0x2D { // '+' or '-'
+            let sign = (tzByte == 0x2B) ? 1 : -1
+            guard let tzHour = consume2Digits(), tzHour <= 23 else { return nil }
+            let tzMin: Int
+            if idx == end {
+                tzMin = 0
+            } else {
+                if bytes[idx] == 0x3A { // optional ':'
+                    idx = bytes.index(after: idx)
+                }
+                guard let parsedMin = consume2Digits(), parsedMin <= 59, idx == end else {
+                    return nil
+                }
+                tzMin = parsedMin
+            }
+            tzOffsetSeconds = sign * (tzHour * 3600 + tzMin * 60)
+        } else {
+            return nil
+        }
+
+        // Proleptic Gregorian civil date -> days since Unix epoch (1970-01-01)
+        let adjYear = month <= 2 ? year - 1 : year
+        let era = (adjYear >= 0 ? adjYear : adjYear - 399) / 400
+        let yoe = adjYear - era * 400
+        let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let days = era * 146_097 + doe - 719_468
+
+        let wholeSeconds = Double(days) * 86_400.0 + Double(hour * 3600 + minute * 60 + second - tzOffsetSeconds)
+        return Date(timeIntervalSince1970: wholeSeconds + fractionalSeconds)
     }
 }
 

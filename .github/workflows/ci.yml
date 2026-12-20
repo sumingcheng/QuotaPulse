@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Test (macOS Apple Silicon)
+    runs-on: macos-15
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Print toolchain info
+        run: |
+          sw_vers
+          uname -m
+          swift --version
+
+      - name: Validate shell & helper scripts
+        run: |
+          set -euo pipefail
+          for s in scripts/*.sh; do
+            echo "Checking syntax: $s"
+            zsh -n "$s"
+          done
+          echo "Checking syntax: scripts/generate_icon.swift"
+          swiftc -parse scripts/generate_icon.swift
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build release binary (arm64)
+        run: |
+          set -euo pipefail
+          swift build -c release --arch arm64
+          BIN_PATH="$(swift build -c release --arch arm64 --show-bin-path)/QuotaPulse"
+          ARCHS="$(lipo -archs "$BIN_PATH")"
+          echo "Built binary: $BIN_PATH ($ARCHS)"
+          if [[ "$ARCHS" != "arm64" ]]; then
+            echo "ERROR: Expected arm64-only binary, got: $ARCHS" >&2
+            exit 1
+          fi

@@ -1,0 +1,231 @@
+name: Release (macOS Apple Silicon)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.4.0). Leave empty to use v<VERSION>."
+        required: false
+        type: string
+        default: ""
+      draft:
+        description: "Publish as draft release (recommended for manual runs)"
+        required: false
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-package:
+    name: Test & Package macOS arm64 DMG
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      commit_sha: ${{ steps.version.outputs.commit_sha }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Verify release tag, commit, and VERSION
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          FILE_VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [[ -z "$FILE_VERSION" ]]; then
+            echo "ERROR: VERSION file is empty." >&2
+            exit 1
+          fi
+
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            TAG_NAME="$REF_NAME"
+          elif [[ -n "$INPUT_TAG" ]]; then
+            TAG_NAME="$INPUT_TAG"
+          else
+            TAG_NAME="v${FILE_VERSION}"
+          fi
+
+          if [[ "$TAG_NAME" != v* ]]; then
+            echo "ERROR: Release tag must start with 'v' (got: $TAG_NAME)." >&2
+            exit 1
+          fi
+
+          RELEASE_VERSION="${TAG_NAME#v}"
+          if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "ERROR: Invalid semantic version: $RELEASE_VERSION" >&2
+            exit 1
+          fi
+
+          if [[ "$RELEASE_VERSION" != "$FILE_VERSION" ]]; then
+            echo "ERROR: Tag version ($RELEASE_VERSION) does not match VERSION file ($FILE_VERSION)." >&2
+            exit 1
+          fi
+
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if git rev-parse -q --verify "refs/tags/${TAG_NAME}^{commit}" >/dev/null 2>&1; then
+            TAG_SHA="$(git rev-parse "refs/tags/${TAG_NAME}^{commit}")"
+            if [[ "$TAG_SHA" != "$HEAD_SHA" ]]; then
+              echo "ERROR: Existing tag $TAG_NAME points to $TAG_SHA, which does not match checked-out HEAD ($HEAD_SHA). Dispatch from the tag ref or cut a new version." >&2
+              exit 1
+            fi
+          fi
+
+          # Strip SemVer +build metadata before checking for a -prerelease identifier.
+          VERSION_NO_BUILD="${RELEASE_VERSION%%+*}"
+          IS_PRERELEASE="false"
+          if [[ "$VERSION_NO_BUILD" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
+
+          echo "Verified tag=$TAG_NAME version=$RELEASE_VERSION prerelease=$IS_PRERELEASE commit=$HEAD_SHA"
+          {
+            echo "tag=$TAG_NAME"
+            echo "version=$RELEASE_VERSION"
+            echo "prerelease=$IS_PRERELEASE"
+            echo "commit_sha=$HEAD_SHA"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Validate packaging scripts
+        run: |
+          set -euo pipefail
+          for s in scripts/*.sh; do
+            zsh -n "$s"
+          done
+          swiftc -parse scripts/generate_icon.swift
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Package Apple Silicon DMG and checksums
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          chmod +x scripts/package_dmg.sh scripts/generate_icon.swift
+          ./scripts/package_dmg.sh "$RELEASE_VERSION"
+
+          DMG="dist/QuotaPulse-v${RELEASE_VERSION}-macos-arm64.dmg"
+          SHA="dist/QuotaPulse-v${RELEASE_VERSION}-macos-arm64.sha256"
+          SUMS="dist/SHA256SUMS.txt"
+          test -f "$DMG"
+          test -f "$SHA"
+          test -f "$SUMS"
+          (cd dist && shasum -a 256 -c SHA256SUMS.txt)
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-macos-arm64-${{ steps.version.outputs.version }}
+          path: |
+            dist/QuotaPulse-v${{ steps.version.outputs.version }}-macos-arm64.dmg
+            dist/QuotaPulse-v${{ steps.version.outputs.version }}-macos-arm64.sha256
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-and-package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: release-publish-${{ needs.build-and-package.outputs.tag }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-macos-arm64-${{ needs.build-and-package.outputs.version }}
+          path: dist
+
+      - name: Verify artifact checksums
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Pre-publish tag and asset integrity guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ needs.build-and-package.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.build-and-package.outputs.version }}
+          EXPECTED_SHA: ${{ needs.build-and-package.outputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          ENCODED_TAG="$(jq -rn --arg v "$TAG_NAME" '$v|@uri')"
+
+          # (a) If refs/tags/$TAG_NAME already exists on remote, dereference annotated tags
+          #     and verify the target commit SHA matches the built commit.
+          REF_JSON="$(gh api "repos/${GH_REPO}/git/matching-refs/tags/${ENCODED_TAG}")"
+          REF_INFO="$(jq -r --arg ref "refs/tags/${TAG_NAME}" '([.[] | select(.ref == $ref)] | first) | if . then "\(.object.type) \(.object.sha)" else "" end' <<< "$REF_JSON")"
+
+          if [[ -n "$REF_INFO" ]]; then
+            read -r OBJ_TYPE OBJ_SHA <<< "$REF_INFO"
+            while [[ "$OBJ_TYPE" == "tag" ]]; do
+              TAG_OBJ="$(gh api "repos/${GH_REPO}/git/tags/${OBJ_SHA}")"
+              read -r OBJ_TYPE OBJ_SHA <<< "$(jq -r '"\(.object.type) \(.object.sha)"' <<< "$TAG_OBJ")"
+            done
+            if [[ "$OBJ_TYPE" != "commit" || "$OBJ_SHA" != "$EXPECTED_SHA" ]]; then
+              echo "ERROR: Remote tag $TAG_NAME points to $OBJ_TYPE $OBJ_SHA (expected commit $EXPECTED_SHA)." >&2
+              exit 1
+            fi
+            echo "Verified remote tag $TAG_NAME -> commit $OBJ_SHA"
+          else
+            echo "Remote tag $TAG_NAME does not exist yet; release will target commit $EXPECTED_SHA"
+          fi
+
+          # (b) Fail fast if any existing release (published or draft) for TAG_NAME already has
+          #     any target asset attached, preventing partial-rerun hash mismatch with overwrite_files: false.
+          EXISTING_ASSETS="$(gh api --paginate "repos/${GH_REPO}/releases?per_page=100" | jq -r --arg tag "$TAG_NAME" '.[] | select(.tag_name == $tag) | .assets[]?.name')"
+          TARGETS=(
+            "QuotaPulse-v${RELEASE_VERSION}-macos-arm64.dmg"
+            "QuotaPulse-v${RELEASE_VERSION}-macos-arm64.sha256"
+            "SHA256SUMS.txt"
+          )
+          for asset in "${TARGETS[@]}"; do
+            if grep -Fxq -- "$asset" <<< "$EXISTING_ASSETS"; then
+              echo "ERROR: Release for $TAG_NAME already has asset '$asset'. Delete the incomplete release or conflicting assets before rerunning to avoid mismatched checksums." >&2
+              exit 1
+            fi
+          done
+          echo "Verified no conflicting release assets exist for $TAG_NAME"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ needs.build-and-package.outputs.tag }}
+          target_commitish: ${{ needs.build-and-package.outputs.commit_sha }}
+          name: QuotaPulse ${{ needs.build-and-package.outputs.tag }}
+          draft: ${{ github.event_name == 'workflow_dispatch' && inputs.draft == true }}
+          prerelease: ${{ needs.build-and-package.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          overwrite_files: false
+          files: |
+            dist/QuotaPulse-v${{ needs.build-and-package.outputs.version }}-macos-arm64.dmg
+            dist/QuotaPulse-v${{ needs.build-and-package.outputs.version }}-macos-arm64.sha256
+            dist/SHA256SUMS.txt

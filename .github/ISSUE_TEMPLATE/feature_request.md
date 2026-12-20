@@ -9,7 +9,8 @@ labels: enhancement
 What would you like to add or improve?
 
 ## Motivation
-Why is this useful in your daily workflow?
+How does this help your daily macOS / AI coding workflow?
 
-## Proposed behavior / data source
-If proposing a new AI quota provider, please mention its official local CLI or API interface.
+## Proposed behavior & official data source
+- Describe the expected UX (menu bar, ring popover, or right-click preferences).
+- If proposing a new AI quota provider, please link its **official local CLI or hook interface** (QuotaPulse stays zero-dependency and never scrapes private cookies, Keychain secrets, or undocumented auth files).

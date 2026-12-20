@@ -10,6 +10,7 @@ struct PopoverView: View {
 
     private let maxPopoverWidth: CGFloat = 580
     private let maxDetailHeight: CGFloat = 200
+    private static let defaultCollapsedHeight: CGFloat = 111
 
     enum RingSelection: Equatable {
         case cpu
@@ -27,28 +28,28 @@ struct PopoverView: View {
         store.resolvedLanguage
     }
 
-    private var visibleSections: [ProviderSection] {
-        let now = Date()
+    private static func buildVisibleSections(
+        store: MonitorStore,
+        language: ResolvedLanguage,
+        asOf now: Date
+    ) -> [ProviderSection] {
         let specs: [(ProviderQuotaSnapshot, String)] = [
             (store.agy, "AGY"),
             (store.codex, "Codex"),
             (store.claude, "Claude")
         ]
-        return specs.compactMap { snap, prefix in
-            let rings = snap.windowRings(displayPrefix: prefix, language: lang, asOf: now)
-            guard !rings.isEmpty else { return nil }
-            return ProviderSection(id: snap.shortCode, snapshot: snap, rings: rings)
+        var sections: [ProviderSection] = []
+        sections.reserveCapacity(3)
+        for (snap, prefix) in specs {
+            let rings = snap.windowRings(displayPrefix: prefix, language: language, asOf: now)
+            if !rings.isEmpty {
+                sections.append(ProviderSection(id: snap.shortCode, snapshot: snap, rings: rings))
+            }
         }
+        return sections
     }
 
-    private var availableQuotaRingIDs: [String] {
-        visibleSections.flatMap { section in
-            section.rings.map { "\(section.snapshot.shortCode):\($0.id)" }
-        }
-    }
-
-    private var naturalRowWidth: CGFloat {
-        let sections = visibleSections
+    private static func naturalRowWidth(for sections: [ProviderSection]) -> CGFloat {
         let ringCount = 2 + sections.reduce(0) { $0 + $1.rings.count }
         let dividerCount = sections.count
         let tileWidth: CGFloat = 66
@@ -57,26 +58,36 @@ struct PopoverView: View {
         return CGFloat(ringCount) * tileWidth + CGFloat(dividerCount) * dividerWidth + horizontalPadding
     }
 
-    private var clampedWidth: CGFloat {
-        min(maxPopoverWidth, naturalRowWidth)
+    /// Computes exact collapsed popover size for instant, jump-free initial sizing in `AppDelegate`.
+    static func preferredCollapsedSize(for store: MonitorStore, asOf now: Date = Date()) -> NSSize {
+        let sections = buildVisibleSections(store: store, language: store.resolvedLanguage, asOf: now)
+        let width = min(580, naturalRowWidth(for: sections))
+        return NSSize(width: ceil(width), height: defaultCollapsedHeight)
     }
 
     var body: some View {
-        let width = clampedWidth
-        let needsHorizontalScroll = naturalRowWidth > maxPopoverWidth
+        let now = Date()
+        let sections = Self.buildVisibleSections(store: store, language: lang, asOf: now)
+        let ringIDs = sections.flatMap { section in
+            section.rings.map { "\(section.snapshot.shortCode):\($0.id)" }
+        }
+        let rowWidth = Self.naturalRowWidth(for: sections)
+        let width = min(maxPopoverWidth, rowWidth)
+        let needsHorizontalScroll = rowWidth > maxPopoverWidth
+        let activeSelection = validSelectedRing(ringIDs: ringIDs)
 
         VStack(spacing: 8) {
             if needsHorizontalScroll {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    ringsRow
-                        .frame(width: naturalRowWidth - 24)
+                    ringsRow(sections: sections, asOf: now)
+                        .frame(width: rowWidth - 24)
                 }
             } else {
-                ringsRow
+                ringsRow(sections: sections, asOf: now)
             }
 
-            if let selected = validSelectedRing {
-                detailDrawer(for: selected)
+            if let selected = activeSelection {
+                detailDrawer(for: selected, sections: sections, asOf: now)
                     .transition(.opacity)
             }
         }
@@ -93,7 +104,7 @@ struct PopoverView: View {
             guard size.width > 1, size.height > 1 else { return }
             onPreferredSizeChange?(CGSize(width: ceil(size.width), height: ceil(size.height)))
         }
-        .onChange(of: availableQuotaRingIDs) { _, newIDs in
+        .onChange(of: ringIDs) { _, newIDs in
             if case let .quota(code, ringId) = selectedRing,
                !newIDs.contains("\(code):\(ringId)") {
                 selectedRing = nil
@@ -103,17 +114,17 @@ struct PopoverView: View {
         .clipped()
     }
 
-    private var validSelectedRing: RingSelection? {
+    private func validSelectedRing(ringIDs: [String]) -> RingSelection? {
         guard let sel = selectedRing else { return nil }
         if case let .quota(code, ringId) = sel {
-            guard availableQuotaRingIDs.contains("\(code):\(ringId)") else { return nil }
+            guard ringIDs.contains("\(code):\(ringId)") else { return nil }
         }
         return sel
     }
 
     // MARK: - Dynamic Apple-Style Circular Rings (System | AGY | Codex | Claude)
 
-    private var ringsRow: some View {
+    private func ringsRow(sections: [ProviderSection], asOf now: Date) -> some View {
         let cpu = store.system.cpu
         let mem = store.system.memory
 
@@ -141,14 +152,14 @@ struct PopoverView: View {
                 toggleSelection(.memory)
             }
 
-            ForEach(visibleSections) { section in
+            ForEach(sections) { section in
                 hairlineDivider
 
                 ForEach(section.rings) { ring in
                     let sel = RingSelection.quota(providerCode: section.snapshot.shortCode, ringId: ring.id)
                     RingGaugeTile(
                         title: ring.title,
-                        subtitle: ringSubtitle(ring, planBadge: section.snapshot.planBadge),
+                        subtitle: ringSubtitle(ring, planBadge: section.snapshot.planBadge, asOf: now),
                         valueText: ringValueText(ring),
                         progress: (ring.remainingPercent ?? 0) / 100.0,
                         tint: ringColor(ring),
@@ -178,7 +189,11 @@ struct PopoverView: View {
     // MARK: - On-Demand Detail Capsule (Appears only when tapping a ring)
 
     @ViewBuilder
-    private func detailDrawer(for selection: RingSelection) -> some View {
+    private func detailDrawer(
+        for selection: RingSelection,
+        sections: [ProviderSection],
+        asOf now: Date
+    ) -> some View {
         Group {
             switch selection {
             case .cpu:
@@ -213,9 +228,9 @@ struct PopoverView: View {
                 .foregroundStyle(.secondary)
 
             case .quota(let code, let ringId):
-                if let section = visibleSections.first(where: { $0.snapshot.shortCode == code }),
+                if let section = sections.first(where: { $0.snapshot.shortCode == code }),
                    let ring = section.rings.first(where: { $0.id == ringId }) {
-                    quotaRingDetail(snapshot: section.snapshot, ring: ring)
+                    quotaRingDetail(snapshot: section.snapshot, ring: ring, asOf: now)
                 }
             }
         }
@@ -226,7 +241,11 @@ struct PopoverView: View {
     }
 
     @ViewBuilder
-    private func quotaRingDetail(snapshot: ProviderQuotaSnapshot, ring: QuotaWindowRing) -> some View {
+    private func quotaRingDetail(
+        snapshot: ProviderQuotaSnapshot,
+        ring: QuotaWindowRing,
+        asOf now: Date
+    ) -> some View {
         switch ring.status {
         case .ok:
             let items = ring.detailBuckets
@@ -248,12 +267,12 @@ struct PopoverView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer()
-                        if let reset = PulseFormatting.formatResetCountdown(to: b.resetAt, language: lang) {
+                        if let reset = PulseFormatting.formatResetCountdown(to: b.resetAt, from: now, language: lang) {
                             Text(L10n.resetPrefix(reset, lang))
                                 .font(.system(size: 9.5).monospacedDigit())
                                 .foregroundStyle(.tertiary)
                         }
-                        Text(String(format: "%.0f%%", b.remainingPercent))
+                        Text("\(Int(b.remainingPercent.rounded()))%")
                             .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
                             .foregroundStyle(quotaTextColor(b.remainingPercent))
                             .frame(width: 34, alignment: .trailing)
@@ -304,7 +323,7 @@ struct PopoverView: View {
         return ring.status == .loading ? "…" : "--"
     }
 
-    private func ringSubtitle(_ ring: QuotaWindowRing, planBadge: String?) -> String {
+    private func ringSubtitle(_ ring: QuotaWindowRing, planBadge: String?, asOf now: Date) -> String {
         if ring.status != .ok {
             switch ring.status {
             case .idle, .loading: return L10n.statusLoading(lang)
@@ -314,7 +333,7 @@ struct PopoverView: View {
             case .ok: break
             }
         }
-        if let reset = PulseFormatting.formatResetCountdown(to: ring.resetAt, language: lang) {
+        if let reset = PulseFormatting.formatResetCountdown(to: ring.resetAt, from: now, language: lang) {
             return compactCountdown(reset)
         }
         if let pct = ring.remainingPercent, pct >= 99.5 {
@@ -328,9 +347,8 @@ struct PopoverView: View {
     }
 
     private func compactCountdown(_ raw: String) -> String {
-        let parts = raw.split(separator: " ")
-        if parts.count == 2 {
-            return String(parts[0])
+        if let space = raw.firstIndex(of: " ") {
+            return String(raw[..<space])
         }
         return raw
     }
@@ -356,14 +374,16 @@ struct PopoverView: View {
         guard let pct = ring.remainingPercent else {
             return Color.secondary.opacity(0.4)
         }
-        if pct <= 10 { return Color(nsColor: .systemRed) }
-        if pct <= 25 { return Color(nsColor: .systemOrange) }
+        let rounded = Int(pct.rounded())
+        if rounded <= 10 { return Color(nsColor: .systemRed) }
+        if rounded <= 25 { return Color(nsColor: .systemOrange) }
         return Color(nsColor: .systemGreen)
     }
 
     private func quotaTextColor(_ pct: Double) -> Color {
-        if pct <= 10 { return Color(nsColor: .systemRed) }
-        if pct <= 25 { return Color(nsColor: .systemOrange) }
+        let rounded = Int(pct.rounded())
+        if rounded <= 10 { return Color(nsColor: .systemRed) }
+        if rounded <= 25 { return Color(nsColor: .systemOrange) }
         return .primary
     }
 

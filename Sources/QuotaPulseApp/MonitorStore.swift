@@ -13,13 +13,11 @@ final class MonitorStore: ObservableObject {
         shortCode: "CLD",
         status: .notInstalled
     )
-    @Published private(set) var isRefreshingQuotas: Bool = false
-    @Published private(set) var cpuHistory: [Double] = []
-    @Published private(set) var memoryHistory: [Double] = []
-    @Published private(set) var launchAtLoginStatus: SMAppService.Status = .notRegistered
+    private(set) var launchAtLoginStatus: SMAppService.Status = .notRegistered
 
     @Published var menuBarStyle: MenuBarStyle {
         didSet {
+            guard oldValue != menuBarStyle else { return }
             if persistPreferences {
                 UserDefaults.standard.set(menuBarStyle.rawValue, forKey: Keys.menuBarStyle)
             }
@@ -30,6 +28,7 @@ final class MonitorStore: ObservableObject {
 
     @Published var memoryUnit: MemoryDisplayUnit {
         didSet {
+            guard oldValue != memoryUnit else { return }
             if persistPreferences {
                 UserDefaults.standard.set(memoryUnit.rawValue, forKey: Keys.memoryUnit)
             }
@@ -39,6 +38,7 @@ final class MonitorStore: ObservableObject {
 
     @Published var quotaInterval: QuotaRefreshInterval {
         didSet {
+            guard oldValue != quotaInterval else { return }
             if persistPreferences {
                 UserDefaults.standard.set(quotaInterval.rawValue, forKey: Keys.quotaInterval)
             }
@@ -48,6 +48,7 @@ final class MonitorStore: ObservableObject {
 
     @Published var appLanguage: AppLanguage {
         didSet {
+            guard oldValue != appLanguage else { return }
             if persistPreferences {
                 UserDefaults.standard.set(appLanguage.rawValue, forKey: Keys.appLanguage)
             }
@@ -73,8 +74,10 @@ final class MonitorStore: ObservableObject {
     private let agyProvider = AntigravityQuotaProvider()
     private let codexProvider = CodexQuotaProvider()
     private let claudeProvider = ClaudeCodeQuotaProvider()
-    private let maxHistoryCount = 30
 
+    private var isRunning: Bool = false
+    private var isRefreshingQuotas: Bool = false
+    private var refreshGeneration: UInt64 = 0
     private var systemTimer: DispatchSourceTimer?
     private var quotaTimer: DispatchSourceTimer?
     private var refreshTask: Task<Void, Never>?
@@ -117,6 +120,7 @@ final class MonitorStore: ObservableObject {
     }
 
     func start() {
+        isRunning = true
         sampleSystemAsync()
         refreshQuotasNow()
         rescheduleSystemTimer()
@@ -124,15 +128,19 @@ final class MonitorStore: ObservableObject {
     }
 
     func stop() {
+        isRunning = false
+        refreshGeneration &+= 1
         systemTimer?.cancel()
         systemTimer = nil
         quotaTimer?.cancel()
         quotaTimer = nil
         refreshTask?.cancel()
         refreshTask = nil
+        isRefreshingQuotas = false
     }
 
     func setPopoverOpen(_ open: Bool) {
+        guard isPopoverOpen != open else { return }
         isPopoverOpen = open
         rescheduleSystemTimer()
         if open {
@@ -153,11 +161,16 @@ final class MonitorStore: ObservableObject {
 
     func refreshQuotasIfStale(minInterval: Duration = .seconds(45)) {
         let now = Date()
-        // If any currently displayed bucket just crossed its reset boundary, refresh immediately.
-        let anyExpired = [agy, codex, claude].contains { snap in
-            snap.status == .ok && snap.buckets.contains { $0.isExpired(asOf: now) }
+        // Only bypass debounce when a currently displayed bucket newly crossed its reset boundary
+        // AFTER the snapshot was recorded (never loop on already-expired buckets).
+        let anyNewlyExpired = [agy, codex, claude].contains { snap in
+            let snapTime = snap.updatedAt ?? .distantPast
+            return snap.status == .ok && snap.buckets.contains { bucket in
+                guard let resetAt = bucket.resetAt else { return false }
+                return resetAt <= now && resetAt > snapTime
+            }
         }
-        if anyExpired {
+        if anyNewlyExpired {
             refreshQuotasNow()
             return
         }
@@ -172,8 +185,10 @@ final class MonitorStore: ObservableObject {
     }
 
     func refreshQuotasNow() {
-        guard !isRefreshingQuotas else { return }
+        guard isRunning, !isRefreshingQuotas else { return }
         isRefreshingQuotas = true
+        refreshGeneration &+= 1
+        let gen = refreshGeneration
 
         if agy.status == .idle {
             agy = ProviderQuotaSnapshot(providerName: "Antigravity", shortCode: "AGY", status: .loading)
@@ -197,7 +212,7 @@ final class MonitorStore: ObservableObject {
             guard !Task.isCancelled else { return }
 
             await MainActor.run { [weak self] in
-                guard let self else { return }
+                guard let self, self.isRunning, self.refreshGeneration == gen else { return }
                 self.agy = newAgy
                 self.codex = newCodex
                 self.claude = newClaude
@@ -257,16 +272,12 @@ final class MonitorStore: ObservableObject {
         system: SystemSnapshot,
         agy: ProviderQuotaSnapshot,
         codex: ProviderQuotaSnapshot,
-        claude: ProviderQuotaSnapshot = ProviderQuotaSnapshot(providerName: "Claude Code", shortCode: "CLD", status: .notInstalled),
-        cpuHistory: [Double],
-        memoryHistory: [Double]
+        claude: ProviderQuotaSnapshot = ProviderQuotaSnapshot(providerName: "Claude Code", shortCode: "CLD", status: .notInstalled)
     ) {
         self.system = system
         self.agy = agy
         self.codex = codex
         self.claude = claude
-        self.cpuHistory = cpuHistory
-        self.memoryHistory = memoryHistory
     }
 
     // MARK: - Nonisolated Background Timer Factory (Zero Swift 6 @MainActor Executor Assertions)
@@ -311,23 +322,15 @@ final class MonitorStore: ObservableObject {
     }
 
     private func applySystemSnapshot(_ snapshot: SystemSnapshot) {
+        guard isRunning else { return }
         self.system = snapshot
-
-        cpuHistory.append(snapshot.cpu.totalPercent)
-        if cpuHistory.count > maxHistoryCount {
-            cpuHistory.removeFirst(cpuHistory.count - maxHistoryCount)
-        }
-
-        memoryHistory.append(snapshot.memory.usedPercent)
-        if memoryHistory.count > maxHistoryCount {
-            memoryHistory.removeFirst(memoryHistory.count - maxHistoryCount)
-        }
-
         notifyStatusBar()
     }
 
     private func rescheduleSystemTimer() {
         systemTimer?.cancel()
+        systemTimer = nil
+        guard isRunning else { return }
 
         let needsLiveRate = isPopoverOpen || (menuBarStyle != .icon)
         let intervalSeconds = needsLiveRate ? 2 : 15
@@ -348,6 +351,9 @@ final class MonitorStore: ObservableObject {
 
     private func rescheduleQuotaTimer() {
         quotaTimer?.cancel()
+        quotaTimer = nil
+        guard isRunning else { return }
+
         let seconds = quotaInterval.rawValue
 
         quotaTimer = Self.makeBackgroundTimer(

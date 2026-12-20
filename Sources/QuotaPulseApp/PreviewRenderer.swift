@@ -7,29 +7,33 @@ import SwiftUI
 /// and SwiftUI PopoverView using live local telemetry (both Dark and Light macOS themes).
 @MainActor
 enum PreviewRenderer {
+    enum RenderError: Error {
+        case appearanceUnavailable
+        case bitmapAllocationFailed
+        case graphicsContextFailed
+        case pngEncodingFailed
+    }
+
     static func renderLiveShowcase(to outputDir: URL) async throws {
         let fm = FileManager.default
         try fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
         let monitor = SystemMonitor()
-        var cpuSamples: [Double] = []
-        var memSamples: [Double] = []
-        var latestSys = monitor.sample()
+        let sampleStart = ContinuousClock.now
 
-        for _ in 0..<8 {
-            try? await Task.sleep(for: .milliseconds(120))
-            latestSys = monitor.sample()
-            cpuSamples.append(latestSys.cpu.totalPercent)
-            memSamples.append(latestSys.memory.usedPercent)
-        }
-
+        // Start quota fetches in parallel while the CPU delta window elapses.
         async let agyFetch = AntigravityQuotaProvider().fetch()
         async let codexFetch = CodexQuotaProvider().fetch()
         async let claudeFetch = ClaudeCodeQuotaProvider().fetch()
         let (agy, codex, claude) = await (agyFetch, codexFetch, claudeFetch)
 
-        let cpuHistory = buildSparkline(realSamples: cpuSamples, targetCount: 20)
-        let memHistory = buildSparkline(realSamples: memSamples, targetCount: 20)
+        // Ensure >= 1.1s elapsed so XNU's 1s HOST_CPU_LOAD_INFO cache window for ad-hoc binaries always advances.
+        let minSampleElapsed = Duration.milliseconds(1100)
+        let elapsed = sampleStart.duration(to: .now)
+        if elapsed < minSampleElapsed {
+            try? await Task.sleep(for: minSampleElapsed - elapsed)
+        }
+        let latestSys = monitor.sample()
 
         let store = MonitorStore(persistPreferences: false)
         store.menuBarStyle = .icon
@@ -38,16 +42,18 @@ enum PreviewRenderer {
             system: latestSys,
             agy: agy,
             codex: codex,
-            claude: claude,
-            cpuHistory: cpuHistory,
-            memoryHistory: memHistory
+            claude: claude
         )
 
         let providers = [agy, codex, claude]
+        guard let darkAppearance = NSAppearance(named: .darkAqua),
+              let lightAppearance = NSAppearance(named: .aqua) else {
+            throw RenderError.appearanceUnavailable
+        }
 
         // Render English previews (primary README.md)
         store.appLanguage = .english
-        let darkEnPopover = renderPopover(store: store, appearance: NSAppearance(named: .darkAqua)!)
+        let darkEnPopover = try renderPopover(store: store, appearance: darkAppearance)
         try composeShowcasePNG(
             popoverBitmap: darkEnPopover,
             system: latestSys,
@@ -55,7 +61,7 @@ enum PreviewRenderer {
             isDark: true
         ).write(to: outputDir.appendingPathComponent("preview.png"))
 
-        let lightEnPopover = renderPopover(store: store, appearance: NSAppearance(named: .aqua)!)
+        let lightEnPopover = try renderPopover(store: store, appearance: lightAppearance)
         try composeShowcasePNG(
             popoverBitmap: lightEnPopover,
             system: latestSys,
@@ -65,7 +71,7 @@ enum PreviewRenderer {
 
         // Render Simplified Chinese previews (README.zh-CN.md)
         store.appLanguage = .chinese
-        let darkZhPopover = renderPopover(store: store, appearance: NSAppearance(named: .darkAqua)!)
+        let darkZhPopover = try renderPopover(store: store, appearance: darkAppearance)
         try composeShowcasePNG(
             popoverBitmap: darkZhPopover,
             system: latestSys,
@@ -73,7 +79,7 @@ enum PreviewRenderer {
             isDark: true
         ).write(to: outputDir.appendingPathComponent("preview_zh.png"))
 
-        let lightZhPopover = renderPopover(store: store, appearance: NSAppearance(named: .aqua)!)
+        let lightZhPopover = try renderPopover(store: store, appearance: lightAppearance)
         try composeShowcasePNG(
             popoverBitmap: lightZhPopover,
             system: latestSys,
@@ -84,21 +90,7 @@ enum PreviewRenderer {
         print("Rendered EN + ZH live previews in \(outputDir.path) (size: \(Int(darkEnPopover.size.width))x\(Int(darkEnPopover.size.height))pt)")
     }
 
-    private static func buildSparkline(realSamples: [Double], targetCount: Int) -> [Double] {
-        guard !realSamples.isEmpty else { return [] }
-        if realSamples.count >= targetCount {
-            return Array(realSamples.suffix(targetCount))
-        }
-        let first = realSamples[0]
-        let padCount = targetCount - realSamples.count
-        let prefix = (0..<padCount).map { i -> Double in
-            let wave = sin(Double(i) * 0.65) * 2.2
-            return min(100, max(0, first + wave))
-        }
-        return prefix + realSamples
-    }
-
-    private static func renderPopover(store: MonitorStore, appearance: NSAppearance) -> NSBitmapImageRep {
+    private static func renderPopover(store: MonitorStore, appearance: NSAppearance) throws -> NSBitmapImageRep {
         let isDark = (appearance.name == .darkAqua)
         let canvasFill = isDark
             ? Color(nsColor: NSColor(calibratedRed: 0.13, green: 0.14, blue: 0.17, alpha: 1.0))
@@ -131,7 +123,7 @@ enum PreviewRenderer {
         hosting.displayIfNeeded()
 
         let scale: CGFloat = 2.0
-        let rep = NSBitmapImageRep(
+        guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: Int(size.width * scale),
             pixelsHigh: Int(size.height * scale),
@@ -142,7 +134,9 @@ enum PreviewRenderer {
             colorSpaceName: .deviceRGB,
             bytesPerRow: 0,
             bitsPerPixel: 0
-        )!
+        ) else {
+            throw RenderError.bitmapAllocationFailed
+        }
         rep.size = size
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
         return rep
@@ -153,7 +147,7 @@ enum PreviewRenderer {
         system: SystemSnapshot,
         providers: [ProviderQuotaSnapshot],
         isDark: Bool
-    ) -> Data {
+    ) throws -> Data {
         let popSize = popoverBitmap.size
         let canvasW: CGFloat = max(440, popSize.width + 96)
         let barH: CGFloat = 30
@@ -162,7 +156,7 @@ enum PreviewRenderer {
         let canvasH = barH + gapTop + popSize.height + padBottom
         let scale: CGFloat = 2.0
 
-        let rep = NSBitmapImageRep(
+        guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: Int(canvasW * scale),
             pixelsHigh: Int(canvasH * scale),
@@ -173,13 +167,18 @@ enum PreviewRenderer {
             colorSpaceName: .deviceRGB,
             bytesPerRow: 0,
             bitsPerPixel: 0
-        )!
+        ) else {
+            throw RenderError.bitmapAllocationFailed
+        }
         rep.size = NSSize(width: canvasW, height: canvasH)
 
-        let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)!
+        guard let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua) else {
+            throw RenderError.appearanceUnavailable
+        }
         NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
         guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else {
-            return Data()
+            throw RenderError.graphicsContextFailed
         }
         NSGraphicsContext.current = ctx
 
@@ -360,7 +359,9 @@ enum PreviewRenderer {
             popPath.stroke()
         }
 
-        NSGraphicsContext.restoreGraphicsState()
-        return rep.representation(using: .png, properties: [:]) ?? Data()
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            throw RenderError.pngEncodingFailed
+        }
+        return png
     }
 }

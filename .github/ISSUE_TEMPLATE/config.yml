@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Report
+    url: https://github.com/sumingcheng/QuotaPulse/security/advisories/new
+    about: Please report security or privacy vulnerabilities privately instead of opening a public issue.
+  - name: FAQ & Troubleshooting
+    url: https://github.com/sumingcheng/QuotaPulse#faq--troubleshooting
+    about: Check common setup topics (ad-hoc signing, agy login, Claude Code statusLine, Launch at Login) before opening an issue.

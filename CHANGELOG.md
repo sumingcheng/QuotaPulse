@@ -5,6 +5,36 @@ All notable changes to **QuotaPulse** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.4.0] - 2026-12-20
+
+### Added
+- **Independent Antigravity (`agy`) Quota Pool Rings**: Automatically splits Antigravity's independent model groups (`Gemini` vs. `Partner` / `第三方` Claude & GPT) into separate popover rings and Icon Only hover tooltips when multiple active pools exist, so an exhausted partner pool never masks healthy Gemini headroom.
+- **Multi-Location `agy` Auto-Discovery & Version Validation**: Automatically discovers `agy` binaries across standard `PATH`, Homebrew, latest `nvm` Node installs, Antigravity/Gemini desktop app helpers, `~/.gemini/bin`, and `~/.antigravity/bin`, skipping outdated `< v1.5.22` copies when a newer candidate is available.
+- **Actionable `agy` Sign-In & Version Diagnostics**: Distinguishes unsupported CLI versions (`< v1.5.22`) from signed-out CLIs (`agy login --status`) via allowlisted, localized `QuotaStatusReason` codes—never capturing or surfacing raw `stderr`.
+- **Open-Source Repository & CI/CD Infrastructure**:
+  - Added SHA-pinned `.github/workflows/ci.yml` (`macos-15` Apple Silicon `swift test`, `swift build -c release --arch arm64`, per-script `zsh -n` validation, and `arm64` binary verification) and two-job `.github/workflows/release.yml` (isolated `contents: read` build/test/package job + `contents: write` publish job verifying tag commit == HEAD, `VERSION` parity, SemVer prerelease detection, and `overwrite_files: false`), replacing the legacy templates previously kept in `docs/`.
+  - Added `SECURITY.md`, `CODE_OF_CONDUCT.md`, `.github/dependabot.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, and `.github/ISSUE_TEMPLATE/config.yml`, and expanded `CONTRIBUTING.md`, `README.md`, and `README.zh-CN.md` with badges and FAQ/troubleshooting guides.
+- **Expanded Unit & Subprocess Test Coverage**: Added tests covering zero-allocation ISO 8601 parsing parity and edge cases, zero-copy JSON extraction, `0700` cache directory permissions, non-blocking FIFO cache rejection, per-bucket undated TTL & lenient timestamp parsing, `extra_usage` disable clearing, `agy` multi-candidate fallback & shared deadline, Codex RPC `id==2` same-chunk guards, relative `PATH` rejection, `nvm` mtime cache invalidation, dangling symlinks, and burst notifications (31 total tests).
+
+### Changed
+- **Auto-Hide Unconfigured Providers**: Providers in `.unavailable` state (e.g., installed CLI not yet signed in, Claude Code awaiting its first `statusLine` update, or no active quota groups) now stay hidden in both the menu bar and popover UI alongside `.notInstalled` providers, while `--probe` continues to report clear diagnostic reasons.
+- **Zero-VM-Allocation Mach Telemetry & Hot-Path Performance**:
+  - Switched CPU tick sampling from `host_processor_info` to `host_statistics` (`HOST_CPU_LOAD_INFO`) with 32-bit wrapping deltas, stack-allocated `getloadavg`, and a pre-resolved `sysctl` MIB OID for kernel memory pressure (`~1.85 µs/sample`, zero VM page allocations per tick).
+  - Replaced per-bucket `ISO8601DateFormatter` instances with a shared zero-allocation UTF-8 RFC 3339 / ISO 8601 parser (`TimestampGuard.parseISO8601`, ~36× faster), compiled `AntigravityQuotaProvider` version regex once statically, and switched JSON extraction to zero-copy `Data` brace slicing.
+  - Added `stat(2)` `st_mtimespec`-validated caching to `CLIResolver.latestNvmNodeBin`, lightweight `stat(2)` + `access(2)` executable resolution, shared concurrent `CLIResolver.processQueue`, monotonic `ContinuousClock` subprocess deadlines, stack-allocated read buffers, and pre-encoded Codex JSON-RPC wire frames with dynamic `Bundle.main` client version.
+  - Cached the 3 menu bar brand-mark `NSImage`s and added `RenderSignature` + tooltip diffing in `StatusBarRenderer` (0 redraws when unchanged), removed unused `@Published` history/loading broadcasts in `MonitorStore`, computed `PopoverView` sections once per render, released hidden `NSPopover`/`NSHostingController` on close to minimize idle RSS, and parallelized the 300ms CPU warmup with provider fetches in `--probe` and `--render-preview`.
+
+### Security & Hardening
+- **Stripped Release Binaries (`strip -S -x`)**: Added `strip -S -x` prior to `codesign` in `scripts/build_and_install.sh` and `scripts/package_dmg.sh`, removing Mach-O debug-map local workspace paths (`0` `/Users/` strings) and reducing binary size by ~43% (`~787 KB` stripped binary, `~2.2 MB` `.app` bundle, `~1.9 MB` `.dmg`).
+- **Hardened Claude Cache & Bounded `--claude-statusline`**: Capped `--claude-statusline` stdin and cache reads at 1 MiB (`O_NOFOLLOW` regular-file check), pinned cache operations to an `O_DIRECTORY | O_NOFOLLOW` `dirFd` (`fchmod` `0700`, advisory `flock`, `openat` `0600`, checked `fsync`/`close`, atomic `renameat`), persisted per-bucket `observedAt` TTLs, and filtered relative `PATH` components in `CLIResolver`.
+- **Subprocess & Packaging Hardening**: Guarded `kill(pid, SIGKILL)` with `pid > 0`, added `POLLNVAL` handling and strict JSON-RPC `id==2` validation in `CLIResolver`/`CodexQuotaProvider`, validated `.iconset` targets safely in `scripts/generate_icon.swift`, hardened `VERSION` regexes and `mktemp -d` staging in packaging scripts, and sanitized `--probe` output strings.
+
+### Fixed
+- **Antigravity Disabled Buckets**: Filtered out `disabled: true` buckets returned by `agy usage --json` so disabled models never distort remaining quota percentages or render phantom rings.
+- **Preview & Timer Lifecycle**: Prevented timer creation when mutating non-running `MonitorStore` instances (e.g., `--render-preview`) and replaced force-unwraps in `PreviewRenderer` with typed error handling.
+
 ## [0.3.1] - 2026-12-20
 
 ### Fixed (Full Codex Code Review Hardening)
@@ -57,3 +87,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Apple Silicon (`arm64`) Packaging & Release**:
   - One-shot `--probe` diagnostic CLI mode.
   - `scripts/build_and_install.sh` for local install and `scripts/package_dmg.sh` for building compressed Apple Silicon `.dmg` installers (~1.8 MB) with `SHA256SUMS.txt`.
+
+[Unreleased]: https://github.com/sumingcheng/QuotaPulse/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/sumingcheng/QuotaPulse/compare/v0.3.1...v0.4.0
+[0.3.1]: https://github.com/sumingcheng/QuotaPulse/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/sumingcheng/QuotaPulse/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/sumingcheng/QuotaPulse/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/sumingcheng/QuotaPulse/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/sumingcheng/QuotaPulse/releases/tag/v0.1.0
