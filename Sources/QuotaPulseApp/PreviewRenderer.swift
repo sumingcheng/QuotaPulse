@@ -86,7 +86,7 @@ enum PreviewRenderer {
             ? Color(nsColor: NSColor(calibratedRed: 0.13, green: 0.14, blue: 0.17, alpha: 1.0))
             : Color(nsColor: NSColor(calibratedRed: 0.94, green: 0.95, blue: 0.97, alpha: 1.0))
 
-        let root = PopoverView(store: store, onQuit: {})
+        let root = PopoverView(store: store)
             .background(canvasFill)
             .environment(\.colorScheme, isDark ? .dark : .light)
         let hosting = NSHostingView(rootView: root)

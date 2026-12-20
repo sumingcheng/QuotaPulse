@@ -3,12 +3,10 @@ import SwiftUI
 
 struct PopoverView: View {
     @ObservedObject var store: MonitorStore
-    var onQuit: () -> Void
     var onPreferredHeightChange: ((CGFloat) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var selectedRing: RingKind?
-    @State private var showSettings = false
 
     enum RingKind: Equatable {
         case cpu, memory, agy, codex
@@ -16,21 +14,15 @@ struct PopoverView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            headerBar
             ringsRow
 
             if let selected = selectedRing {
                 detailDrawer(for: selected)
                     .transition(.opacity)
             }
-
-            if showSettings {
-                settingsCard
-                    .transition(.opacity)
-            }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, 12)
         .frame(width: 296, alignment: .top)
         .fixedSize(horizontal: false, vertical: true)
         .background(
@@ -44,44 +36,6 @@ struct PopoverView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .clipped()
-    }
-
-    // MARK: - Minimal Header
-
-    private var headerBar: some View {
-        HStack(spacing: 5) {
-            BrandMarkView(size: 11.5)
-                .foregroundStyle(.secondary)
-
-            Text("QuotaPulse")
-                .font(.system(size: 11.5, weight: .semibold))
-                .tracking(-0.2)
-
-            Text(store.isRefreshingQuotas ? "· 更新中" : "· \(PulseFormatting.formatAge(since: store.lastQuotaUpdate))")
-                .font(.system(size: 9.5))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-
-            Spacer(minLength: 4)
-
-            HeaderIconButton(
-                systemName: "slider.horizontal.3",
-                helpText: "偏好设置",
-                isActive: showSettings
-            ) {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    showSettings.toggle()
-                    if showSettings { selectedRing = nil }
-                }
-            }
-
-            HeaderIconButton(
-                systemName: "power",
-                helpText: "退出 QuotaPulse"
-            ) {
-                onQuit()
-            }
-        }
     }
 
     // MARK: - 4 Apple-Style Circular Rings
@@ -142,13 +96,11 @@ struct PopoverView: View {
                 toggleSelection(.codex)
             }
         }
-        .padding(.top, 2)
     }
 
     private func toggleSelection(_ kind: RingKind) {
         withAnimation(.easeInOut(duration: 0.16)) {
             selectedRing = (selectedRing == kind) ? nil : kind
-            if selectedRing != nil { showSettings = false }
         }
     }
 
@@ -227,81 +179,6 @@ struct PopoverView: View {
             Text(msg)
                 .font(.system(size: 10))
                 .foregroundStyle(.orange)
-        }
-    }
-
-    // MARK: - Compact Settings Drawer
-
-    private var settingsCard: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            settingRow("状态栏") {
-                Picker("", selection: $store.menuBarStyle) {
-                    ForEach(MenuBarStyle.allCases) { style in
-                        Text(style.displayName).tag(style)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .controlSize(.small)
-                .frame(width: 106, alignment: .trailing)
-            }
-
-            settingRow("内存") {
-                Picker("", selection: $store.memoryUnit) {
-                    ForEach(MemoryDisplayUnit.allCases) { unit in
-                        Text(unit.displayName).tag(unit)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .frame(width: 96)
-            }
-
-            settingRow("刷新") {
-                Picker("", selection: $store.quotaInterval) {
-                    ForEach(QuotaRefreshInterval.allCases) { interval in
-                        Text(interval.label).tag(interval)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .frame(width: 146)
-            }
-
-            HStack {
-                Text("开机自启")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { store.launchAtLogin },
-                    set: { store.setLaunchAtLogin($0) }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-            }
-
-            if let err = store.launchAtLoginError {
-                Text(err)
-                    .font(.system(size: 9))
-                    .foregroundStyle(.orange)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(glassDrawerBackground)
-    }
-
-    private func settingRow<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
-        HStack {
-            Text(title)
-                .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
-            Spacer()
-            control()
         }
     }
 
@@ -433,7 +310,6 @@ private struct RingGaugeTile: View {
         Button(action: onTap) {
             VStack(spacing: 5) {
                 ZStack {
-                    // Subtle hover/selected backdrop circle
                     Circle()
                         .fill(
                             isSelected
@@ -442,7 +318,6 @@ private struct RingGaugeTile: View {
                         )
                         .frame(width: ringSize + 6, height: ringSize + 6)
 
-                    // Track ring
                     Circle()
                         .stroke(
                             Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.08),
@@ -450,7 +325,6 @@ private struct RingGaugeTile: View {
                         )
                         .frame(width: ringSize, height: ringSize)
 
-                    // Progress arc (starts at 12 o'clock, rounded Apple caps)
                     Circle()
                         .trim(from: 0, to: clampedProgress)
                         .stroke(
@@ -466,7 +340,6 @@ private struct RingGaugeTile: View {
                         .frame(width: ringSize, height: ringSize)
                         .animation(.easeOut(duration: 0.4), value: clampedProgress)
 
-                    // Center percentage (static text, zero spinner animation)
                     Text(valueText)
                         .font(.system(size: 12.5, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.primary)
@@ -504,64 +377,5 @@ private struct PopoverContentHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
-    }
-}
-
-// MARK: - Minimalist Ring & Dot Brand Mark
-
-private struct BrandMarkView: View {
-    let size: CGFloat
-
-    var body: some View {
-        let stroke = max(1.4, size * 0.145)
-        let radius = (size - stroke) / 2.0
-        ZStack {
-            Circle()
-                .trim(from: 0.0, to: 0.772)
-                .stroke(style: StrokeStyle(lineWidth: stroke, lineCap: .round))
-                .rotationEffect(.degrees(-4))
-                .frame(width: radius * 2, height: radius * 2)
-
-            Circle()
-                .frame(width: stroke * 1.45, height: stroke * 1.45)
-                .offset(
-                    x: cos(-Double.pi / 4.0) * radius,
-                    y: sin(-Double.pi / 4.0) * radius
-                )
-        }
-        .frame(width: size, height: size)
-    }
-}
-
-// MARK: - Apple-Style Circular Header Icon Button
-
-private struct HeaderIconButton: View {
-    let systemName: String
-    let helpText: String
-    var isActive: Bool = false
-    let action: () -> Void
-
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(isActive ? Color.accentColor : (isHovering ? .primary : .secondary))
-                .frame(width: 19, height: 19)
-                .background(
-                    Circle()
-                        .fill(
-                            isActive
-                                ? Color.accentColor.opacity(0.16)
-                                : (isHovering ? Color.primary.opacity(0.10) : Color.primary.opacity(0.05))
-                        )
-                )
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            isHovering = hovering
-        }
-        .help(helpText)
     }
 }

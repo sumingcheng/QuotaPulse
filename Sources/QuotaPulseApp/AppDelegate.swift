@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var store: MonitorStore?
     private var wakeObserver: NSObjectProtocol?
     private let popoverWidth: CGFloat = 296
-    private let defaultPopoverHeight: CGFloat = 136
+    private let defaultPopoverHeight: CGFloat = 111
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Prevent duplicate menu bar icons if launched more than once
@@ -115,9 +115,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let hosting = NSHostingController(
                 rootView: PopoverView(
                     store: store,
-                    onQuit: {
-                        NSApp.terminate(nil)
-                    },
                     onPreferredHeightChange: { [weak self] height in
                         self?.updatePopoverHeight(height)
                     }
@@ -137,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func updatePopoverHeight(_ targetHeight: CGFloat) {
-        let clamped = max(120, min(420, ceil(targetHeight)))
+        let clamped = max(92, min(420, ceil(targetHeight)))
         DispatchQueue.main.async { [weak self] in
             guard let self, let pop = self.popover else { return }
             guard abs(pop.contentSize.height - clamped) > 0.5 else { return }
@@ -183,6 +180,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         unitItem.target = self
         menu.addItem(unitItem)
 
+        let intervalSubmenu = NSMenu()
+        for interval in QuotaRefreshInterval.allCases {
+            let item = NSMenuItem(title: "每 \(interval.rawValue / 60) 分钟", action: #selector(menuSelectInterval(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = interval.rawValue
+            item.state = (store.quotaInterval == interval) ? .on : .off
+            intervalSubmenu.addItem(item)
+        }
+        let intervalParent = NSMenuItem(title: "后台刷新周期", action: nil, keyEquivalent: "")
+        intervalParent.submenu = intervalSubmenu
+        menu.addItem(intervalParent)
+
         let loginItem = NSMenuItem(title: "开机自动启动", action: #selector(menuToggleLaunchAtLogin), keyEquivalent: "")
         loginItem.target = self
         loginItem.state = store.launchAtLogin ? .on : .off
@@ -190,7 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "退出 QuotaPulse", action: #selector(menuQuit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "退出", action: #selector(menuQuit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -207,6 +216,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc private func menuToggleMemoryUnit() {
         guard let store else { return }
         store.memoryUnit = (store.memoryUnit == .percent) ? .gigabytes : .percent
+    }
+
+    @objc private func menuSelectInterval(_ sender: NSMenuItem) {
+        guard let store, let raw = sender.representedObject as? Int, let interval = QuotaRefreshInterval(rawValue: raw) else { return }
+        store.quotaInterval = interval
     }
 
     @objc private func menuToggleLaunchAtLogin() {

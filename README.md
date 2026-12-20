@@ -60,7 +60,7 @@ Most developer status bar utilities either wrap a Chromium runtime (Electron) or
 
 ## Features
 
-- **Apple-Minimalist 4-Ring Popover (`296 × 136 pt`)**: Four circular Activity/Battery-style rings (`CPU`, `Memory` | `AGY`, `Codex`) in a single frosted macOS popover; tap any ring to expand its detailed breakdown on demand.
+- **Zero-Chrome Apple 4-Ring Popover (`296 × 111 pt`)**: Four circular Activity/Battery-style rings (`CPU`, `Memory` | `AGY`, `Codex`) with no header bar, branding, or buttons; tap any ring to inspect details smoothly, and right-click the menu bar icon for settings or quit.
 - **Direct Mach Kernel Telemetry (Zero Subprocesses)**
   - **CPU**: Reads kernel ticks directly via `host_processor_info` (total, user, system, core count, and 1m/5m load averages). Never spawns `top` or `ps`.
   - **Memory**: Matches macOS Activity Monitor (`App + Wired + Compressed`) via `host_statistics64` plus real-time kernel memory pressure (`kern.memorystatus_vm_pressure_level`).
@@ -157,9 +157,8 @@ Codex status: ok plan: PRO
 
 ## Usage & Shortcuts
 
-- **Left-click menu bar icon**: Open the 4-ring glass popover and automatically refresh CPU, Memory, `agy`, and `codex` quotas silently (with a 5s debounce). Tap any ring to inspect its detailed breakdown.
-- **Right-click (or Ctrl-click) menu bar icon**: Instant context menu (Switch menu bar style, Toggle `%`/`GB`, Launch at Login, Quit).
-- **Sliders icon in popover**: Adjust menu bar style, memory unit, background polling interval (`1m`/`3m`/`5m`/`10m`), and Launch at Login.
+- **Left-click menu bar icon**: Open the pure zero-chrome 4-ring glass popover and automatically refresh CPU, Memory, `agy`, and `codex` quotas silently (with a 5s debounce). Tap any ring to smoothly reveal its detailed breakdown.
+- **Right-click (or Ctrl-click) menu bar icon**: Native macOS menu for all preferences (Menu bar style, Memory `%`/`GB`, Background polling interval `1m`/`3m`/`5m`/`10m`, Launch at Login, Quit).
 
 ---
 
