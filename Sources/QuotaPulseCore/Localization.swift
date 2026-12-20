@@ -58,6 +58,17 @@ public enum L10n {
         }
     }
 
+    public static func agyGroupPrefix(_ group: String, _ lang: ResolvedLanguage) -> String {
+        let lower = group.lowercased()
+        if lower.contains("gemini") {
+            return "Gemini"
+        }
+        if lower.contains("claude") || lower.contains("gpt") || lower.contains("3p") || lower.contains("partner") {
+            return lang == .chinese ? "第三方" : "Partner"
+        }
+        return group
+    }
+
     public static func statusLoading(_ lang: ResolvedLanguage) -> String {
         lang == .chinese ? "读取中" : "Syncing"
     }

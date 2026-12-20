@@ -217,11 +217,12 @@ public struct AntigravityQuotaProvider: Sendable {
         let id: String?
         let name: String?
         let window: String?
+        let disabled: Bool?
         let remainingFraction: Double?
         let resetTime: String?
 
         enum CodingKeys: String, CodingKey {
-            case id, name, window
+            case id, name, window, disabled
             case remainingFraction = "remaining_fraction"
             case resetTime = "reset_time"
         }
@@ -245,6 +246,7 @@ public struct AntigravityQuotaProvider: Sendable {
         for (groupIdx, group) in groups.enumerated() {
             let groupTitle = shortGroupName(group.name)
             for (bucketIdx, raw) in (group.buckets ?? []).enumerated() {
+                if raw.disabled == true { continue }
                 guard let fraction = raw.remainingFraction, fraction.isFinite else { continue }
                 let id = raw.id ?? "\(groupTitle)-\(groupIdx)-\(raw.window ?? String(bucketIdx))"
                 let windowLabel = formatWindowLabel(window: raw.window, fallbackName: raw.name)

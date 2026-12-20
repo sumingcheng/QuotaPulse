@@ -94,14 +94,29 @@ public enum PulseFormatting {
         }
 
         let visible = providers.filter(\.isVisibleInUI)
-        let providerParts: [String] = visible.map { p in
+        let providerParts: [String] = visible.flatMap { p -> [String] in
+            if style == .icon, p.shortCode == "AGY", p.status == .ok {
+                let active = p.activeBuckets(asOf: now)
+                var groupOrder: [String] = []
+                for b in active where !groupOrder.contains(b.group) {
+                    groupOrder.append(b.group)
+                }
+                if groupOrder.count > 1 {
+                    return groupOrder.compactMap { grp in
+                        guard let minPct = active.filter({ $0.group == grp }).map(\.remainingPercent).min() else {
+                            return nil
+                        }
+                        return "\(L10n.agyGroupPrefix(grp, language)) \(Int(minPct.rounded()))%"
+                    }
+                }
+            }
             let val = p.headlineRemainingPercent(asOf: now).map { "\($0)%" } ?? "--"
             switch style {
             case .compact:
                 let initial = p.shortCode == "CDX" ? "X" : String(p.shortCode.prefix(1))
-                return "\(initial) \(val)"
+                return ["\(initial) \(val)"]
             default:
-                return "\(p.shortCode) \(val)"
+                return ["\(p.shortCode) \(val)"]
             }
         }
 

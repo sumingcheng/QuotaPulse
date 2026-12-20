@@ -58,9 +58,102 @@ final class ParserAndMetricsTests: XCTestCase {
         XCTAssertEqual(snapshot.headlineRemainingPercent(asOf: now), 96)
 
         // After gemini-5h expires (16:00Z), headline and rings must exclude expired 5h bucket
+        // and split independent AGY pools (Gemini vs Partner) cleanly.
         let after5h = ISO8601DateFormatter().date(from: "2026-12-19T16:00:00Z")!
         let ringsAfter5h = snapshot.windowRings(displayPrefix: "AGY", language: .english, asOf: after5h)
-        XCTAssertEqual(ringsAfter5h.map(\.title), ["AGY 7d"])
+        XCTAssertEqual(ringsAfter5h.map(\.title), ["Gemini 7d", "Partner 7d"])
+    }
+
+    func testAntigravityFiltersDisabledBucketsAndSplitsIndependentGroups() throws {
+        let now = ISO8601DateFormatter().date(from: "2026-12-20T13:12:00Z")!
+        let sample = """
+        {
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    {
+                      "id": "gemini-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 0.9484,
+                      "reset_time": "2026-12-26T21:52:15Z"
+                    },
+                    {
+                      "id": "gemini-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "remaining_fraction": 0.9319,
+                      "reset_time": "2026-12-20T14:26:21Z"
+                    }
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    {
+                      "id": "3p-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 0,
+                      "reset_time": "2026-12-25T05:26:23Z"
+                    },
+                    {
+                      "id": "3p-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "disabled": true,
+                      "remaining_fraction": 0.9261
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """.data(using: .utf8)!
+
+        let snapshot = try AntigravityQuotaProvider.parse(jsonData: sample, now: now)
+        XCTAssertEqual(snapshot.status, .ok)
+        // Disabled 3p-5h bucket must be omitted so it never replaces Gemini's live 5h countdown
+        XCTAssertEqual(snapshot.buckets.count, 3)
+        XCTAssertFalse(snapshot.buckets.contains { $0.id == "3p-5h" })
+
+        let ringsZH = snapshot.windowRings(displayPrefix: "AGY", language: .chinese, asOf: now)
+        XCTAssertEqual(ringsZH.map(\.title), ["Gemini 5h", "Gemini 周", "第三方 周"])
+        XCTAssertEqual(Int((ringsZH[0].remainingPercent ?? -1).rounded()), 93)
+        XCTAssertNotNil(ringsZH[0].resetAt)
+        XCTAssertEqual(Int((ringsZH[1].remainingPercent ?? -1).rounded()), 95)
+        XCTAssertEqual(Int((ringsZH[2].remainingPercent ?? -1).rounded()), 0)
+
+        let ringsEN = snapshot.windowRings(displayPrefix: "AGY", language: .english, asOf: now)
+        XCTAssertEqual(ringsEN.map(\.title), ["Gemini 5h", "Gemini 7d", "Partner 7d"])
+
+        let tooltipZH = PulseFormatting.menuBarSummaryText(
+            system: .empty,
+            providers: [snapshot],
+            style: .icon,
+            memoryUnit: .percent,
+            language: .chinese,
+            asOf: now
+        )
+        XCTAssertTrue(tooltipZH.contains("Gemini 93%"))
+        XCTAssertTrue(tooltipZH.contains("第三方 0%"))
+
+        let tooltipEN = PulseFormatting.menuBarSummaryText(
+            system: .empty,
+            providers: [snapshot],
+            style: .icon,
+            memoryUnit: .percent,
+            language: .english,
+            asOf: now
+        )
+        XCTAssertTrue(tooltipEN.contains("Gemini 93%"))
+        XCTAssertTrue(tooltipEN.contains("Partner 0%"))
     }
 
     func testCodexRateLimitsParsingAndDistinctDictKeys() throws {

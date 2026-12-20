@@ -278,6 +278,57 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
             ]
         }
 
+        // Antigravity maintains independent quota pools per model group (e.g., Gemini vs. Claude / GPT partner models).
+        // When multiple active groups exist, render separate rings per pool so a 0% partner pool never hides a 95% Gemini pool.
+        var groupOrder: [String] = []
+        for bucket in active where !groupOrder.contains(bucket.group) {
+            groupOrder.append(bucket.group)
+        }
+
+        if shortCode == "AGY", groupOrder.count > 1 {
+            var rings: [QuotaWindowRing] = []
+            for group in groupOrder {
+                let groupBuckets = active.filter { $0.group == group }
+                let groupPrefix = L10n.agyGroupPrefix(group, language)
+                let groupSlug = Self.slugify(group)
+
+                var grouped: [String: [QuotaBucket]] = [:]
+                var keyOrder: [String] = []
+                for bucket in groupBuckets {
+                    let key = Self.normalizedWindowKey(bucket.label)
+                    if grouped[key] == nil {
+                        keyOrder.append(key)
+                    }
+                    grouped[key, default: []].append(bucket)
+                }
+
+                let sortedKeys = keyOrder.sorted { lhs, rhs in
+                    let lr = Self.windowSortRank(lhs)
+                    let rr = Self.windowSortRank(rhs)
+                    if lr != rr { return lr < rr }
+                    return lhs < rhs
+                }
+
+                for key in sortedKeys {
+                    guard let items = grouped[key], !items.isEmpty else { continue }
+                    let tightest = Self.tightestBucket(in: items)
+                    let suffix = L10n.shortWindow(key, language)
+                    rings.append(
+                        QuotaWindowRing(
+                            id: "\(shortCode.lowercased())-\(groupSlug)-\(key)",
+                            windowKey: key,
+                            title: "\(groupPrefix) \(suffix)",
+                            remainingPercent: tightest?.remainingPercent,
+                            resetAt: tightest?.resetAt,
+                            detailBuckets: items,
+                            status: .ok
+                        )
+                    )
+                }
+            }
+            return rings
+        }
+
         var grouped: [String: [QuotaBucket]] = [:]
         var keyOrder: [String] = []
 
@@ -298,16 +349,7 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
 
         return sortedKeys.compactMap { key -> QuotaWindowRing? in
             guard let items = grouped[key], !items.isEmpty else { return nil }
-            let tightest = items.min { a, b in
-                if abs(a.remainingPercent - b.remainingPercent) > 0.01 {
-                    return a.remainingPercent < b.remainingPercent
-                }
-                switch (a.resetAt, b.resetAt) {
-                case let (da?, db?): return da < db
-                case (_?, nil): return true
-                default: return false
-                }
-            }
+            let tightest = Self.tightestBucket(in: items)
             let suffix = L10n.shortWindow(key, language)
             return QuotaWindowRing(
                 id: "\(shortCode.lowercased())-\(key)",
@@ -319,6 +361,38 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
                 status: .ok
             )
         }
+    }
+
+    private static func tightestBucket(in items: [QuotaBucket]) -> QuotaBucket? {
+        items.min { a, b in
+            if abs(a.remainingPercent - b.remainingPercent) > 0.01 {
+                return a.remainingPercent < b.remainingPercent
+            }
+            switch (a.resetAt, b.resetAt) {
+            case let (da?, db?): return da < db
+            case (_?, nil): return true
+            default: return false
+            }
+        }
+    }
+
+    private static func slugify(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        var out = ""
+        var prevDash = false
+        for scalar in lower.unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) {
+                out.unicodeScalars.append(scalar)
+                prevDash = false
+            } else if !prevDash && !out.isEmpty {
+                out.append("-")
+                prevDash = true
+            }
+        }
+        while out.hasSuffix("-") {
+            out.removeLast()
+        }
+        return out.isEmpty ? "group" : out
     }
 
     private static func normalizedWindowKey(_ label: String) -> String {
