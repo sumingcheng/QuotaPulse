@@ -242,9 +242,14 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
         headlineRemainingPercent(asOf: Date())
     }
 
-    /// True when this provider should be shown in the UI (hides providers that are not installed locally).
+    /// True when this provider should be shown in the UI (hides providers that are not installed or not configured yet).
     public var isVisibleInUI: Bool {
-        status != .notInstalled
+        switch status {
+        case .notInstalled, .unavailable:
+            return false
+        case .idle, .loading, .ok, .error:
+            return true
+        }
     }
 
     /// Builds one ring per active (unexpired) rolling window (e.g., `5h` and `7d` / `周`).
@@ -254,16 +259,13 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
         language: ResolvedLanguage = .currentSystem(),
         asOf now: Date = Date()
     ) -> [QuotaWindowRing] {
-        guard status != .notInstalled else { return [] }
+        guard isVisibleInUI else { return [] }
         let prefix = displayPrefix ?? shortCode
 
         let active = activeBuckets(asOf: now)
         guard status == .ok, !active.isEmpty else {
-            let effectiveStatus: QuotaProviderStatus
             if status == .ok {
-                effectiveStatus = .unavailable(shortCode == "CLD" ? .claudeWaitingForSession : .agyNoActiveGroups)
-            } else {
-                effectiveStatus = status
+                return []
             }
             return [
                 QuotaWindowRing(
@@ -273,7 +275,7 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
                     remainingPercent: nil,
                     resetAt: nil,
                     detailBuckets: [],
-                    status: effectiveStatus
+                    status: status
                 )
             ]
         }

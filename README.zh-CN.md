@@ -61,14 +61,14 @@
 ## 核心特性
 
 - **原生中英双语（默认跟随系统）**：自动识别 macOS 系统首选语言，同时支持在右键菜单「语言 / Language」里一键热切换 `跟随系统` / `English` / `简体中文`，无需重启即时生效。
-- **零干扰动态圆环小卡片**：无标题栏、无产品名、无按钮，左键点开即纯粹展示 `CPU` / `内存` | `AGY 5h` / `AGY 周` | `Codex 5h` / `Codex 周` | `Claude 5h` / `Claude 周` 圆环仪表（未安装的 CLI 与无 5 小时限制的周期自动隐藏），轻点任意圆环平滑展开对应周期明细，全部设置与退出统一收进右键菜单。
+- **零干扰动态圆环小卡片**：无标题栏、无产品名、无按钮，左键点开即纯粹展示 `CPU` / `内存` | `AGY`（多模型池自动拆分为 `Gemini` 与 `第三方`）| `Codex` | `Claude` 圆环仪表（未安装或未配置的 CLI、无 5 小时限制的周期自动隐藏），轻点任意圆环平滑展开对应周期明细，全部设置与退出统一收进右键菜单。
 - **Mach 内核直采系统指标（零子进程开销）**
   - **CPU**：直接调用 Darwin `host_processor_info` 计算内核 ticks 差值（总占用、用户态/系统态占比、核心数与 1m/5m 平均负载），绝不轮询 `top` / `ps`。
   - **内存**：采用与 macOS 活动监视器一致的算法（`App + 联动 + 压缩`），调用 `host_statistics64` 并直读内核内存压力等级（`kern.memorystatus_vm_pressure_level`）。
 - **官方本地 CLI 协议读取 AI 额度**
   - **Antigravity (`agy`)**：调用官方 `agy usage --json`，完整解析各模型分组（Gemini、Claude / GPT）的 `5h` 与 `Weekly` 剩余额度及重置倒计时。
   - **Codex (`codex`)**：通过官方 `codex app-server --stdio` JSON-RPC 2.0 协议调用 `account/rateLimits/read`，展示订阅档位、各周期余量、Credits 与重置时间，查询完毕立即回收临时进程。
-  - **Claude Code (`claude`)**：内置官方 `statusLine` 桥接模式（`--claude-statusline`），零钥匙串弹窗、零凭据接触地接收 `five_hour` 与 `seven_day` 官方额度，本机未安装时自动隐身零干扰。
+  - **Claude Code (`claude`)**：内置官方 `statusLine` 桥接模式（`--claude-statusline`），零钥匙串弹窗、零凭据接触地接收 `five_hour` 与 `seven_day` 官方额度，本机未安装或未配置 `statusLine` 时自动隐身零干扰。
 - **专为 Apple Silicon 省电与低占用设计**
   - **双层分层轮询**：CPU/内存每 2 秒微秒级采样（500ms leeway 协同休眠）；AI 额度支持 `1m / 3m / 5m / 10m` 低频轮询 + 弹窗按需刷新 + 睡眠唤醒自动同步。
   - **AppKit 直绘 + 弹窗懒加载**：菜单栏直接绘制 `NSAttributedString`，SwiftUI 详情面板仅在首次点击时初始化。

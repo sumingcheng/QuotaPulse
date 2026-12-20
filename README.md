@@ -61,7 +61,7 @@ Most developer status bar utilities either wrap a Chromium runtime (Electron) or
 ## Features
 
 - **Bilingual UI (English & 简体中文)**: Automatically follows your macOS system language by default, with instant switching (`Follow System` / `English` / `简体中文`) from the right-click menu—no restart required.
-- **Zero-Chrome Dynamic Apple Ring Popover**: Shows `CPU`, `Memory` | `AGY 5h` & `AGY 7d` | `Codex 5h` & `Codex 7d` | `Claude 5h` & `Claude 7d` as pure circular gauges with no header chrome or buttons. Uninstalled CLIs and absent 5-hour caps are hidden automatically; tap any ring to smoothly inspect details, and right-click the menu bar icon for settings or quit.
+- **Zero-Chrome Dynamic Apple Ring Popover**: Shows `CPU`, `Memory` | `AGY` (`Gemini` & `Partner`) | `Codex` | `Claude` as pure circular gauges with no header chrome or buttons. Uninstalled or unconfigured providers and absent 5-hour caps are hidden automatically; tap any ring to smoothly inspect details, and right-click the menu bar icon for settings or quit.
 - **Direct Mach Kernel Telemetry (Zero Subprocesses)**
   - **CPU**: Reads kernel ticks directly via `host_processor_info` (total, user, system, core count, and 1m/5m load averages). Never spawns `top` or `ps`.
   - **Memory**: Matches macOS Activity Monitor (`App + Wired + Compressed`) via `host_statistics64` plus real-time kernel memory pressure (`kern.memorystatus_vm_pressure_level`).

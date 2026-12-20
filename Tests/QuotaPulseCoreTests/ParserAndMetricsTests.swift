@@ -319,7 +319,33 @@ final class ParserAndMetricsTests: XCTestCase {
         let uninstalledProvider = ClaudeCodeQuotaProvider(snapshotURL: tempFile, detectInstalledCLI: { false })
         let uninstalledSnap = await uninstalledProvider.fetch(now: now)
         XCTAssertEqual(uninstalledSnap.status, .notInstalled)
+        XCTAssertFalse(uninstalledSnap.isVisibleInUI)
         XCTAssertTrue(uninstalledSnap.windowRings(displayPrefix: "Claude", language: .english, asOf: now).isEmpty)
+
+        // Unconfigured providers (.unavailable) must also stay hidden from menu bar & popover UI
+        let missingCache = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quotapulse-missing-\(UUID().uuidString).json")
+        let unconfiguredProvider = ClaudeCodeQuotaProvider(snapshotURL: missingCache, detectInstalledCLI: { true })
+        let unconfiguredSnap = await unconfiguredProvider.fetch(now: now)
+        XCTAssertEqual(unconfiguredSnap.status, .unavailable(.claudeNeedsStatusLine))
+        XCTAssertFalse(unconfiguredSnap.isVisibleInUI)
+        XCTAssertTrue(unconfiguredSnap.windowRings(displayPrefix: "Claude", language: .chinese, asOf: now).isEmpty)
+
+        let signedOutAgy = ProviderQuotaSnapshot(
+            providerName: "Antigravity",
+            shortCode: "AGY",
+            status: .unavailable(.agyNotSignedIn)
+        )
+        XCTAssertFalse(signedOutAgy.isVisibleInUI)
+        XCTAssertTrue(signedOutAgy.windowRings(displayPrefix: "AGY", language: .chinese, asOf: now).isEmpty)
+
+        let errorAgy = ProviderQuotaSnapshot(
+            providerName: "Antigravity",
+            shortCode: "AGY",
+            status: .error(.cliTimedOut(tool: "agy"))
+        )
+        XCTAssertTrue(errorAgy.isVisibleInUI)
+        XCTAssertEqual(errorAgy.windowRings(displayPrefix: "AGY", language: .chinese, asOf: now).count, 1)
 
         // Undated bucket must expire after 6h maxUndatedCacheAgeSeconds
         let undatedJSON = """
