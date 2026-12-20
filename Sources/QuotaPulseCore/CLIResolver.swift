@@ -54,22 +54,37 @@ public enum CLIResolver {
     public static let defaultMaxStdoutBytes = 1_048_576 // 1 MiB cap against runaway CLI output
 
     /// GUI macOS apps launched via Finder/LaunchServices receive a minimal PATH (`/usr/bin:/bin`).
-    /// Always search common user and Homebrew tool locations explicitly.
-    public static func searchPaths() -> [String] {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+    /// Always search common user, Homebrew, and version-manager tool locations explicitly.
+    public static func searchPaths(
+        home: String = FileManager.default.homeDirectoryForCurrentUser.path,
+        envPath: String? = ProcessInfo.processInfo.environment["PATH"]
+    ) -> [String] {
         var paths = [
             "\(home)/.local/bin",
             "/opt/homebrew/bin",
             "/usr/local/bin",
             "\(home)/.cargo/bin",
-            "\(home)/bin",
+            "\(home)/.bun/bin",
+            "\(home)/.npm-global/bin",
+            "\(home)/.volta/bin",
+            "\(home)/.asdf/shims",
+            "\(home)/.mise/shims",
+            "\(home)/Library/pnpm",
+            "\(home)/bin"
+        ]
+
+        if let nvmBin = latestNvmNodeBin(home: home) {
+            paths.append(nvmBin)
+        }
+
+        paths.append(contentsOf: [
             "/usr/bin",
             "/bin",
             "/usr/sbin",
             "/sbin"
-        ]
+        ])
 
-        if let envPath = ProcessInfo.processInfo.environment["PATH"] {
+        if let envPath {
             for component in envPath.split(separator: ":").map(String.init) where !component.isEmpty {
                 if !paths.contains(component) {
                     paths.append(component)
@@ -79,15 +94,92 @@ public enum CLIResolver {
         return paths
     }
 
-    public static func resolveExecutable(named name: String) -> URL? {
-        let fm = FileManager.default
-        for dir in searchPaths() {
-            let candidate = URL(fileURLWithPath: dir).appendingPathComponent(name)
-            if fm.isExecutableFile(atPath: candidate.path) {
-                return candidate
+    /// Antigravity-specific install locations (desktop app helpers auto-update and are preferred over stale standalone copies).
+    public static func antigravitySearchPaths(
+        home: String = FileManager.default.homeDirectoryForCurrentUser.path
+    ) -> [String] {
+        [
+            "/Applications/Gemini.app/Contents/Helpers",
+            "/Applications/Antigravity.app/Contents/Helpers",
+            "\(home)/Applications/Gemini.app/Contents/Helpers",
+            "\(home)/Applications/Antigravity.app/Contents/Helpers",
+            "\(home)/.gemini/bin",
+            "\(home)/.antigravity/bin"
+        ]
+    }
+
+    public static func latestNvmNodeBin(
+        home: String = FileManager.default.homeDirectoryForCurrentUser.path,
+        fileManager: FileManager = .default
+    ) -> String? {
+        let versionsDir = "\(home)/.nvm/versions/node"
+        guard let entries = try? fileManager.contentsOfDirectory(atPath: versionsDir) else {
+            return nil
+        }
+
+        let sorted = entries.compactMap { entry -> (name: String, ver: (Int, Int, Int))? in
+            let trimmed = entry.hasPrefix("v") ? String(entry.dropFirst()) : entry
+            let parts = trimmed.split(separator: ".").compactMap { Int($0) }
+            guard parts.count >= 2 else { return nil }
+            let patch = parts.count >= 3 ? parts[2] : 0
+            return (entry, (parts[0], parts[1], patch))
+        }.sorted { lhs, rhs in
+            if lhs.ver.0 != rhs.ver.0 { return lhs.ver.0 > rhs.ver.0 }
+            if lhs.ver.1 != rhs.ver.1 { return lhs.ver.1 > rhs.ver.1 }
+            return lhs.ver.2 > rhs.ver.2
+        }
+
+        for candidate in sorted {
+            let binPath = "\(versionsDir)/\(candidate.name)/bin"
+            var isDir: ObjCBool = false
+            if fileManager.fileExists(atPath: binPath, isDirectory: &isDir), isDir.boolValue {
+                return binPath
             }
         }
         return nil
+    }
+
+    private static func isRunnableFile(at url: URL, fileManager: FileManager) -> Bool {
+        let resolvedPath = url.resolvingSymlinksInPath().path
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: resolvedPath, isDirectory: &isDir), !isDir.boolValue else {
+            return false
+        }
+        return fileManager.isExecutableFile(atPath: url.path)
+    }
+
+    public static func resolveAllExecutables(
+        named name: String,
+        extraSearchPaths: [String] = [],
+        baseSearchPaths: [String]? = nil
+    ) -> [URL] {
+        let fm = FileManager.default
+        var dirs: [String] = []
+        var seenDirs = Set<String>()
+        for dir in (baseSearchPaths ?? searchPaths()) + extraSearchPaths where !dir.isEmpty {
+            if seenDirs.insert(dir).inserted {
+                dirs.append(dir)
+            }
+        }
+
+        var results: [URL] = []
+        var seenCanonical = Set<String>()
+        for dir in dirs {
+            let candidate = URL(fileURLWithPath: dir).appendingPathComponent(name)
+            guard isRunnableFile(at: candidate, fileManager: fm) else { continue }
+            let canonical = candidate.resolvingSymlinksInPath().standardizedFileURL.path
+            if seenCanonical.insert(canonical).inserted {
+                results.append(candidate)
+            }
+        }
+        return results
+    }
+
+    public static func resolveExecutable(
+        named name: String,
+        extraSearchPaths: [String] = []
+    ) -> URL? {
+        resolveAllExecutables(named: name, extraSearchPaths: extraSearchPaths).first
     }
 
     public static func buildEnvironment() -> [String: String] {

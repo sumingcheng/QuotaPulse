@@ -257,6 +257,33 @@ final class ParserAndMetricsTests: XCTestCase {
         XCTAssertEqual(L10n.shortWindow("weekly", .chinese), "周")
         XCTAssertEqual(L10n.statusReason(.claudeNeedsStatusLine, .english), "Configure statusLine in ~/.claude/settings.json")
         XCTAssertEqual(L10n.statusReason(.claudeNeedsStatusLine, .chinese), "请在 ~/.claude/settings.json 配置 statusLine")
+        XCTAssertEqual(L10n.statusReason(.agyNotSignedIn, .english), "Run agy login in Terminal (CLI sign-in is separate from desktop app)")
+        XCTAssertEqual(L10n.statusReason(.agyNotSignedIn, .chinese), "请先在终端运行 agy login（CLI 与桌面版登录态独立）")
+        XCTAssertEqual(L10n.statusReason(.agyUnsupportedVersion, .english), "agy CLI is too old — update to v1.5.22+ (run agy update)")
+        XCTAssertEqual(L10n.statusReason(.agyUnsupportedVersion, .chinese), "agy 版本过旧，请升级至 v1.5.22+（运行 agy update）")
+    }
+
+    func testAntigravityVersionParsingAndComparison() {
+        XCTAssertEqual(
+            AntigravityQuotaProvider.parseCLIVersion("1.5.21\n"),
+            AntigravityQuotaProvider.CLIVersion(major: 1, minor: 5, patch: 21)
+        )
+        XCTAssertEqual(
+            AntigravityQuotaProvider.parseCLIVersion("agy version v1.5.22-rc.1 (build 99)"),
+            AntigravityQuotaProvider.CLIVersion(major: 1, minor: 5, patch: 22)
+        )
+        XCTAssertEqual(
+            AntigravityQuotaProvider.parseCLIVersion("1.6.1"),
+            AntigravityQuotaProvider.CLIVersion(major: 1, minor: 6, patch: 1)
+        )
+        XCTAssertNil(AntigravityQuotaProvider.parseCLIVersion("unknown"))
+
+        let oldVer = AntigravityQuotaProvider.CLIVersion(major: 1, minor: 5, patch: 21)
+        let minVer = AntigravityQuotaProvider.minimumSupportedVersion
+        let newVer = AntigravityQuotaProvider.CLIVersion(major: 1, minor: 6, patch: 1)
+        XCTAssertTrue(oldVer < minVer)
+        XCTAssertFalse(minVer < minVer)
+        XCTAssertTrue(minVer < newVer)
     }
 
     func testFormattingHelpers() {

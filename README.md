@@ -110,7 +110,7 @@ flowchart LR
 
 - **Apple Silicon Mac (`arm64`, M1 or later)** running **macOS 14.0 (Sonoma)** or later *(Intel Macs are not targeted)*
 - Optional local CLIs (uninstalled tools are hidden automatically):
-  - [Antigravity CLI](https://antigravity.google) (`agy` v1.5.22+ supporting `agy usage --json`)
+  - [Antigravity CLI](https://antigravity.google) (`agy` v1.5.22+ supporting `agy usage --json`; auto-discovered from standard `PATH`, desktop app helpers, and `~/.gemini/bin` — note that `agy` CLI sign-in is separate from the desktop app, so run `agy login` once if prompted)
   - [Codex CLI](https://github.com/openai/codex) (`codex` supporting `codex app-server --stdio`)
   - [Claude Code](https://code.claude.com) (`claude` with official `statusLine` `rate_limits` hook)
 

@@ -143,6 +143,14 @@ public enum L10n {
             return lang == .chinese ? "未能解析 agy 额度字段" : "Unable to parse agy usage"
         case .agyNoActiveGroups:
             return lang == .chinese ? "暂无可用额度分组" : "No active quota groups"
+        case .agyNotSignedIn:
+            return lang == .chinese
+                ? "请先在终端运行 agy login（CLI 与桌面版登录态独立）"
+                : "Run agy login in Terminal (CLI sign-in is separate from desktop app)"
+        case .agyUnsupportedVersion:
+            return lang == .chinese
+                ? "agy 版本过旧，请升级至 v1.5.22+（运行 agy update）"
+                : "agy CLI is too old — update to v1.5.22+ (run agy update)"
         case .codexEmptyResponse:
             return lang == .chinese ? "Codex 返回结果为空" : "Empty response from Codex"
         case .codexNotSignedIn:

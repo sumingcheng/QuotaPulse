@@ -157,6 +157,8 @@ public enum QuotaStatusReason: Sendable, Equatable {
     case claudeNoRateLimits
     case agyParseFailed
     case agyNoActiveGroups
+    case agyNotSignedIn
+    case agyUnsupportedVersion
     case codexEmptyResponse
     case codexNotSignedIn
     case cliTimedOut(tool: String)

@@ -87,7 +87,7 @@
 
 - **Apple Silicon Mac（`arm64`，M1 及以上）**，系统需 **macOS 14.0 (Sonoma)** 及以上（不兼容旧款 Intel 芯片）
 - 本机可选 CLI（未安装的自动隐藏，不影响其他模块）：
-  - `agy`（v1.5.22+，支持 `agy usage --json`）
+  - `agy`（v1.5.22+，支持 `agy usage --json`；自动发现标准 `PATH`、桌面 App 内置 Helper 与 `~/.gemini/bin` 中的新版 `agy`。注意 CLI 与 Antigravity 桌面版登录态相互独立，如提示待配置请在终端执行一次 `agy login`）
   - `codex`（支持 `codex app-server --stdio`）
   - `claude`（Claude Code，配合官方 `statusLine` `rate_limits` 钩子）
 

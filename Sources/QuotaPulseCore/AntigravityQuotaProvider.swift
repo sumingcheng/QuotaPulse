@@ -1,19 +1,69 @@
 import Foundation
 
 public struct AntigravityQuotaProvider: Sendable {
-    private let resolveBinary: @Sendable () -> URL?
+    public struct CLIVersion: Sendable, Equatable, Comparable {
+        public let major: Int
+        public let minor: Int
+        public let patch: Int
+
+        public init(major: Int, minor: Int, patch: Int) {
+            self.major = major
+            self.minor = minor
+            self.patch = patch
+        }
+
+        public static func < (lhs: CLIVersion, rhs: CLIVersion) -> Bool {
+            if lhs.major != rhs.major { return lhs.major < rhs.major }
+            if lhs.minor != rhs.minor { return lhs.minor < rhs.minor }
+            return lhs.patch < rhs.patch
+        }
+    }
+
+    /// Official `agy usage --json` support was introduced in Antigravity CLI v1.5.22.
+    public static let minimumSupportedVersion = CLIVersion(major: 1, minor: 5, patch: 22)
+
+    private let resolveCandidates: @Sendable () -> [URL]
     private let timeoutSeconds: TimeInterval
 
     public init(
-        resolveBinary: @escaping @Sendable () -> URL? = { CLIResolver.resolveExecutable(named: "agy") },
+        resolveCandidates: @escaping @Sendable () -> [URL] = {
+            CLIResolver.resolveAllExecutables(
+                named: "agy",
+                extraSearchPaths: CLIResolver.antigravitySearchPaths()
+            )
+        },
         timeoutSeconds: TimeInterval = 15
     ) {
-        self.resolveBinary = resolveBinary
+        self.resolveCandidates = resolveCandidates
         self.timeoutSeconds = timeoutSeconds
     }
 
+    public init(
+        resolveBinary: @escaping @Sendable () -> URL?,
+        timeoutSeconds: TimeInterval = 15
+    ) {
+        self.resolveCandidates = { resolveBinary().map { [$0] } ?? [] }
+        self.timeoutSeconds = timeoutSeconds
+    }
+
+    public static func parseCLIVersion(_ text: String) -> CLIVersion? {
+        let pattern = #"(?:^|[^0-9])v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:[^0-9]|$)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let majorRange = Range(match.range(at: 1), in: text),
+              let minorRange = Range(match.range(at: 2), in: text),
+              let patchRange = Range(match.range(at: 3), in: text),
+              let major = Int(text[majorRange]),
+              let minor = Int(text[minorRange]),
+              let patch = Int(text[patchRange]) else {
+            return nil
+        }
+        return CLIVersion(major: major, minor: minor, patch: patch)
+    }
+
     public func fetch(now: Date = Date()) async -> ProviderQuotaSnapshot {
-        guard let agyURL = resolveBinary() else {
+        let candidates = resolveCandidates()
+        guard !candidates.isEmpty else {
             return ProviderQuotaSnapshot(
                 providerName: "Antigravity",
                 shortCode: "AGY",
@@ -22,39 +72,124 @@ public struct AntigravityQuotaProvider: Sendable {
             )
         }
 
-        do {
-            let result = try await CLIResolver.run(
-                executable: agyURL,
-                arguments: ["usage", "--json"],
-                toolName: "agy",
-                timeoutSeconds: timeoutSeconds
-            )
+        var sawNotSignedIn = false
+        var sawUnsupportedVersion = false
+        var firstRuntimeError: QuotaStatusReason?
 
-            guard result.exitCode == 0 else {
+        for agyURL in candidates {
+            if Task.isCancelled {
                 return ProviderQuotaSnapshot(
                     providerName: "Antigravity",
                     shortCode: "AGY",
-                    status: .error(.cliFailed(tool: "agy", code: result.exitCode)),
+                    status: .error(.cancelled),
                     updatedAt: Date()
                 )
             }
 
-            return try Self.parse(jsonData: result.stdout, now: Date())
-        } catch let cliError as CLIExecutionError {
-            return ProviderQuotaSnapshot(
-                providerName: "Antigravity",
-                shortCode: "AGY",
-                status: .error(cliError.statusReason),
-                updatedAt: Date()
-            )
-        } catch {
-            return ProviderQuotaSnapshot(
-                providerName: "Antigravity",
-                shortCode: "AGY",
-                status: .error(.agyParseFailed),
-                updatedAt: Date()
-            )
+            do {
+                let result = try await CLIResolver.run(
+                    executable: agyURL,
+                    arguments: ["usage", "--json"],
+                    toolName: "agy",
+                    timeoutSeconds: timeoutSeconds
+                )
+
+                if result.exitCode == 0 {
+                    do {
+                        return try Self.parse(jsonData: result.stdout, now: Date())
+                    } catch {
+                        if firstRuntimeError == nil {
+                            firstRuntimeError = .agyParseFailed
+                        }
+                        continue
+                    }
+                }
+
+                // Non-zero exit: distinguish unsupported CLI (< v1.5.22), signed-out CLI, and runtime errors
+                // without ever capturing or surfacing raw CLI stderr.
+                let probeTimeout = min(timeoutSeconds, 5)
+                if let verResult = try? await CLIResolver.run(
+                    executable: agyURL,
+                    arguments: ["--version"],
+                    toolName: "agy",
+                    timeoutSeconds: probeTimeout
+                ),
+                   verResult.exitCode == 0,
+                   let verStr = String(data: verResult.stdout, encoding: .utf8),
+                   let version = Self.parseCLIVersion(verStr),
+                   version < Self.minimumSupportedVersion {
+                    sawUnsupportedVersion = true
+                    continue
+                }
+
+                if Task.isCancelled {
+                    return ProviderQuotaSnapshot(
+                        providerName: "Antigravity",
+                        shortCode: "AGY",
+                        status: .error(.cancelled),
+                        updatedAt: Date()
+                    )
+                }
+
+                if let loginResult = try? await CLIResolver.run(
+                    executable: agyURL,
+                    arguments: ["login", "--status"],
+                    toolName: "agy",
+                    timeoutSeconds: probeTimeout
+                ),
+                   loginResult.exitCode != 0 {
+                    sawNotSignedIn = true
+                    continue
+                }
+
+                if Task.isCancelled {
+                    return ProviderQuotaSnapshot(
+                        providerName: "Antigravity",
+                        shortCode: "AGY",
+                        status: .error(.cancelled),
+                        updatedAt: Date()
+                    )
+                }
+
+                if firstRuntimeError == nil {
+                    firstRuntimeError = .cliFailed(tool: "agy", code: result.exitCode)
+                }
+            } catch let cliError as CLIExecutionError {
+                if cliError == .cancelled {
+                    return ProviderQuotaSnapshot(
+                        providerName: "Antigravity",
+                        shortCode: "AGY",
+                        status: .error(.cancelled),
+                        updatedAt: Date()
+                    )
+                }
+                if firstRuntimeError == nil {
+                    firstRuntimeError = cliError.statusReason
+                }
+            } catch {
+                if firstRuntimeError == nil {
+                    firstRuntimeError = .agyParseFailed
+                }
+            }
         }
+
+        let finalStatus: QuotaProviderStatus
+        if let runtimeError = firstRuntimeError {
+            finalStatus = .error(runtimeError)
+        } else if sawNotSignedIn {
+            finalStatus = .unavailable(.agyNotSignedIn)
+        } else if sawUnsupportedVersion {
+            finalStatus = .unavailable(.agyUnsupportedVersion)
+        } else {
+            finalStatus = .error(.agyParseFailed)
+        }
+
+        return ProviderQuotaSnapshot(
+            providerName: "Antigravity",
+            shortCode: "AGY",
+            status: finalStatus,
+            updatedAt: Date()
+        )
     }
 
     // MARK: - JSON Parsing

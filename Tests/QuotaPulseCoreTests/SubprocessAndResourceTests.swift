@@ -150,4 +150,112 @@ final class SubprocessAndResourceTests: XCTestCase {
             XCTFail("Expected error status, got \(snap.status)")
         }
     }
+
+    func testCLIResolverIgnoresDirectoriesAndDeduplicatesSymlinks() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("quotapulse-resolver-\(UUID().uuidString)")
+        let dir1 = root.appendingPathComponent("dir1")
+        let dir2 = root.appendingPathComponent("dir2")
+        let dir3 = root.appendingPathComponent("dir3")
+        try fm.createDirectory(at: dir1.appendingPathComponent("agy"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: dir2, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dir3, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let realBin = dir2.appendingPathComponent("agy")
+        try "#!/bin/sh\necho 1.6.1\n".write(to: realBin, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: realBin.path)
+
+        let symlinkBin = dir3.appendingPathComponent("agy")
+        try fm.createSymbolicLink(at: symlinkBin, withDestinationURL: realBin)
+
+        let found = CLIResolver.resolveAllExecutables(
+            named: "agy",
+            baseSearchPaths: [dir1.path, dir2.path, dir3.path]
+        )
+        // dir1/agy is a directory (must be skipped); dir3/agy symlinks to dir2/agy (must be deduplicated)
+        XCTAssertEqual(found.map(\.path), [realBin.path])
+    }
+
+    func testAntigravitySkipsOlderCLIVersionAndFallsBackToNewerCandidate() async throws {
+        let oldCLI = try makeFakeScript(body: """
+        if [ "$1" = "--version" ]; then
+          echo "1.5.21"
+          exit 0
+        fi
+        echo "Error: unexpected argument \\"usage\\"." >&2
+        exit 1
+        """)
+        let newCLI = try makeFakeScript(body: """
+        if [ "$1" = "usage" ]; then
+          cat <<'JSON'
+        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"g-5h","window":"5h","remaining_fraction":0.88}]}]}}}
+        JSON
+          exit 0
+        fi
+        exit 1
+        """)
+        defer {
+            try? FileManager.default.removeItem(at: oldCLI)
+            try? FileManager.default.removeItem(at: newCLI)
+        }
+
+        let provider = AntigravityQuotaProvider(resolveCandidates: { [oldCLI, newCLI] }, timeoutSeconds: 5)
+        let snap = await provider.fetch()
+        XCTAssertEqual(snap.status, .ok)
+        XCTAssertEqual(snap.headlineRemainingPercent, 88)
+    }
+
+    func testAntigravityReportsNotSignedInWhenLoginStatusFails() async throws {
+        let signedOutCLI = try makeFakeScript(body: """
+        if [ "$1" = "--version" ]; then
+          echo "1.6.1"
+          exit 0
+        fi
+        if [ "$1" = "login" ] && [ "$2" = "--status" ]; then
+          echo "Error: not signed in" >&2
+          exit 1
+        fi
+        echo "Error: Please sign in to view account usage." >&2
+        exit 1
+        """)
+        defer { try? FileManager.default.removeItem(at: signedOutCLI) }
+
+        let provider = AntigravityQuotaProvider(resolveBinary: { signedOutCLI }, timeoutSeconds: 5)
+        let snap = await provider.fetch()
+        XCTAssertEqual(snap.status, .unavailable(.agyNotSignedIn))
+    }
+
+    func testAntigravityReportsUnsupportedVersionWhenOnlyOldCLIInstalled() async throws {
+        let oldCLI = try makeFakeScript(body: """
+        if [ "$1" = "--version" ]; then
+          echo "1.5.21"
+          exit 0
+        fi
+        exit 1
+        """)
+        defer { try? FileManager.default.removeItem(at: oldCLI) }
+
+        let provider = AntigravityQuotaProvider(resolveBinary: { oldCLI }, timeoutSeconds: 5)
+        let snap = await provider.fetch()
+        XCTAssertEqual(snap.status, .unavailable(.agyUnsupportedVersion))
+    }
+
+    func testAntigravityReportsRuntimeErrorWhenSignedInButUsageFails() async throws {
+        let failingCLI = try makeFakeScript(body: """
+        if [ "$1" = "--version" ]; then
+          echo "1.6.1"
+          exit 0
+        fi
+        if [ "$1" = "login" ] && [ "$2" = "--status" ]; then
+          exit 0
+        fi
+        exit 2
+        """)
+        defer { try? FileManager.default.removeItem(at: failingCLI) }
+
+        let provider = AntigravityQuotaProvider(resolveBinary: { failingCLI }, timeoutSeconds: 5)
+        let snap = await provider.fetch()
+        XCTAssertEqual(snap.status, .error(.cliFailed(tool: "agy", code: 2)))
+    }
 }
