@@ -13,10 +13,10 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple" alt="macOS 14+" />
+  <img src="https://img.shields.io/badge/macOS-14.0%2B%20(Apple%20Silicon)-000000?style=flat-square&logo=apple" alt="macOS 14+ Apple Silicon" />
   <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
   <img src="https://img.shields.io/badge/第三方依赖-0-2ea44f?style=flat-square" alt="零第三方依赖" />
-  <img src="https://img.shields.io/badge/应用体积-~2.4%20MB-0ea5e9?style=flat-square" alt="应用体积 ~2.4 MB" />
+  <img src="https://img.shields.io/badge/DMG%20安装包-~1.8%20MB-0ea5e9?style=flat-square" alt="DMG 安装包 ~1.8 MB" />
   <img src="https://img.shields.io/badge/License-MIT-6366f1?style=flat-square" alt="MIT License" />
 </p>
 
@@ -83,15 +83,25 @@
 
 ## 环境要求
 
-- **macOS 14.0 (Sonoma)** 及以上（支持 Apple Silicon 与 Intel）
-- **Xcode / Swift 6.0+**（源码编译所需）
+- **Apple Silicon Mac（`arm64`，M1 及以上）**，系统需 **macOS 14.0 (Sonoma)** 及以上（不兼容旧款 Intel 芯片）
 - 本机已安装对应 CLI（未安装某项时会自动降级提示，不影响其他模块运行）：
   - `agy`（v1.5.22+，支持 `agy usage --json`）
   - `codex`（支持 `codex app-server --stdio`）
 
 ---
 
-## 快速编译与本机安装
+## 下载与安装
+
+### 方式一：直接下载预编译 `.dmg` 安装包（推荐）
+
+1. 前往 [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) 下载 **`QuotaPulse-v0.1.0-macos-arm64.dmg`**（约 `1.8 MB`，仅支持 Apple Silicon）。
+2. 双击打开 `.dmg`，将 **QuotaPulse** 拖入 **Applications（应用程序）** 文件夹。
+3. 预发布版本采用本地自签名，如首次打开遇到 macOS 安全拦截，在终端执行一次解除隔离属性即可：
+   ```bash
+   xattr -cr /Applications/QuotaPulse.app
+   ```
+
+### 方式二：源码编译与打包（需 Xcode / Swift 6.0+）
 
 ```bash
 git clone https://github.com/sumingcheng/QuotaPulse.git
@@ -102,6 +112,9 @@ swift test
 
 # 编译 Release 优化版、生成应用图标、本地自签名并安装到 /Applications/QuotaPulse.app
 ./scripts/build_and_install.sh
+
+# 或打包生成可分发的 Apple Silicon .dmg 安装镜像（输出至 ./dist/）
+./scripts/package_dmg.sh 0.1.0
 
 # 启动应用
 open -a QuotaPulse

@@ -13,10 +13,10 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple" alt="macOS 14+" />
+  <img src="https://img.shields.io/badge/macOS-14.0%2B%20(Apple%20Silicon)-000000?style=flat-square&logo=apple" alt="macOS 14+ Apple Silicon" />
   <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
   <img src="https://img.shields.io/badge/Dependencies-0-2ea44f?style=flat-square" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/App%20Size-~2.4%20MB-0ea5e9?style=flat-square" alt="App Size ~2.4 MB" />
+  <img src="https://img.shields.io/badge/DMG%20Size-~1.8%20MB-0ea5e9?style=flat-square" alt="DMG Size ~1.8 MB" />
   <img src="https://img.shields.io/badge/License-MIT-6366f1?style=flat-square" alt="MIT License" />
 </p>
 
@@ -104,17 +104,26 @@ flowchart LR
 
 ## Requirements
 
-- **macOS 14.0 (Sonoma)** or later (Apple Silicon or Intel)
-- **Xcode / Swift 6.0+** (for building from source)
+- **Apple Silicon Mac (`arm64`, M1 or later)** running **macOS 14.0 (Sonoma)** or later *(Intel Macs are not targeted)*
 - Optional local CLIs (gracefully degrades if one is not installed):
   - [Antigravity CLI](https://antigravity.google) (`agy` v1.5.22+ supporting `agy usage --json`)
   - [Codex CLI](https://github.com/openai/codex) (`codex` supporting `codex app-server --stdio`)
 
 ---
 
-## Quick Start
+## Install
 
-### Build & Install to `/Applications`
+### Option 1: Download Pre-Built macOS DMG (Recommended)
+
+1. Download **`QuotaPulse-v0.1.0-macos-arm64.dmg`** from [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) (~1.8 MB, Apple Silicon only).
+2. Open the `.dmg` and drag **QuotaPulse** into **Applications**.
+3. Since pre-release builds are ad-hoc signed, if macOS blocks the first launch, run once in Terminal:
+   ```bash
+   xattr -cr /Applications/QuotaPulse.app
+   ```
+   Then launch **QuotaPulse** from Applications or Spotlight.
+
+### Option 2: Build from Source (Xcode / Swift 6.0+)
 
 ```bash
 git clone https://github.com/sumingcheng/QuotaPulse.git
@@ -125,6 +134,9 @@ swift test
 
 # Build optimized release bundle, generate app icon, ad-hoc sign, and install to /Applications/QuotaPulse.app
 ./scripts/build_and_install.sh
+
+# Or package a distributable Apple Silicon .dmg into ./dist/
+./scripts/package_dmg.sh 0.1.0
 
 # Launch QuotaPulse
 open -a QuotaPulse
@@ -193,7 +205,8 @@ QuotaPulse/
 ├── Tests/QuotaPulseCoreTests/
 ├── scripts/
 │   ├── generate_icon.swift          # Procedural CoreGraphics .iconset generator
-│   └── build_and_install.sh         # Release build + bundle + ad-hoc sign + install
+│   ├── build_and_install.sh         # Release build + bundle + ad-hoc sign + install
+│   └── package_dmg.sh               # Apple Silicon arm64 .dmg + SHA256SUMS packager
 └── assets/icon.png
 ```
 

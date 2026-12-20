@@ -5,20 +5,19 @@ All notable changes to **QuotaPulse** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] - 2026-12-19
+## [0.1.0] - 2026-12-20
 
 ### Added
-- **Native macOS Menu Bar Monitor** (`NSStatusItem` + lazy `NSPopover`) with zero Dock icon (`LSUIElement`) and zero third-party dependencies.
+- **Zero-Chrome Apple 4-Ring Popover (`296 × 111 pt`)**: Pure macOS frosted glass card showing four circular gauges (`CPU`, `Memory` | `AGY`, `Codex`) with no header chrome, branding, or buttons; click any ring to smoothly expand its detail drawer.
+- **Minimalist Single Menu Bar Icon**: Bespoke vector open-ring + 45° pulse dot icon (`isTemplate = true` when healthy; the nested dot tints orange/red on low quota or high load), with all preferences & quit cleanly organized in the right-click context menu.
 - **Direct Mach Kernel System Telemetry**:
-  - Live CPU usage (total, user, system, 1m/5m load averages) via `host_processor_info`.
+  - Live CPU usage (total, user, system, core count, 1m/5m load averages) via `host_processor_info`.
   - Activity Monitor–accurate memory usage (`App + Wired + Compressed`) and kernel memory pressure level via `host_statistics64` & `sysctlbyname`.
+  - True `0.00%` idle CPU (100% kernel sleep) and `~23.3 MB` physical memory footprint.
 - **Official Local AI Quota Collectors**:
   - **Antigravity (`agy`)**: parses `agy usage --json` across model groups (`Gemini`, `Claude / GPT`) and rolling windows (`5h`, `Weekly`) with reset countdowns.
   - **Codex (`codex`)**: queries `codex app-server --stdio` via JSON-RPC `account/rateLimits/read` with automatic timeout & process cleanup.
-- **Minimalist Native UI**:
-  - Tabular monospaced menu bar rendering (`Standard` and `Compact` modes, `%` or `GB` memory toggle).
-  - Lazy-loaded popover with 60-second CPU/Memory sparklines, per-bucket progress bars, and `SMAppService` Launch-at-Login support.
-  - Right-click context menu for instant actions.
-- **Diagnostics & Packaging**:
-  - `--probe` one-shot CLI diagnostic mode for verifying telemetry and quota providers.
-  - Automated `scripts/build_and_install.sh` + CoreGraphics icon generator (`scripts/generate_icon.swift`).
+  - Auto-refreshes silently each time the popover opens (with 5s debounce).
+- **Apple Silicon (`arm64`) Packaging & Release**:
+  - One-shot `--probe` diagnostic CLI mode.
+  - `scripts/build_and_install.sh` for local install and `scripts/package_dmg.sh` for building compressed Apple Silicon `.dmg` installers (~1.8 MB) with `SHA256SUMS.txt`.
