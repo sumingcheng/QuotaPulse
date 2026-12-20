@@ -185,7 +185,7 @@ public struct CodexQuotaProvider: Sendable {
                 }
 
                 timer.cancel()
-                finish(.failure(CLIExecutionError.nonZeroExit("codex", process.terminationStatus, "未收到额度响应")))
+                finish(.failure(CLIExecutionError.nonZeroExit("codex", process.terminationStatus, "")))
             }
         }
     }
@@ -244,7 +244,7 @@ public struct CodexQuotaProvider: Sendable {
             return ProviderQuotaSnapshot(
                 providerName: "Codex",
                 shortCode: "CDX",
-                status: .error("Codex 返回结果为空"),
+                status: .error(L10n.codexEmptyResult(.currentSystem())),
                 updatedAt: now
             )
         }
@@ -323,7 +323,7 @@ public struct CodexQuotaProvider: Sendable {
             planBadge: planBadge,
             buckets: buckets,
             creditsNote: creditsNote,
-            status: buckets.isEmpty ? .unavailable("未登录或无限额数据") : .ok,
+            status: buckets.isEmpty ? .unavailable(L10n.codexUnavailable(.currentSystem())) : .ok,
             updatedAt: now
         )
     }

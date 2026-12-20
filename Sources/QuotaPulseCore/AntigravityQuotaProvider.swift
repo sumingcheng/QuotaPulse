@@ -28,7 +28,7 @@ public struct AntigravityQuotaProvider: Sendable {
                 return ProviderQuotaSnapshot(
                     providerName: "Antigravity",
                     shortCode: "AGY",
-                    status: .error(compactErr.isEmpty ? "agy 退出码 \(result.exitCode)" : compactErr),
+                    status: .error(compactErr.isEmpty ? L10n.cliNonZero("agy", code: result.exitCode, detail: "", .currentSystem()) : compactErr),
                     updatedAt: Date()
                 )
             }
@@ -87,7 +87,7 @@ public struct AntigravityQuotaProvider: Sendable {
             return ProviderQuotaSnapshot(
                 providerName: "Antigravity",
                 shortCode: "AGY",
-                status: .error("未能解析 agy 额度字段"),
+                status: .error(L10n.agyParseError(.currentSystem())),
                 updatedAt: now
             )
         }
@@ -120,7 +120,7 @@ public struct AntigravityQuotaProvider: Sendable {
             providerName: "Antigravity",
             shortCode: "AGY",
             buckets: sortedBuckets,
-            status: sortedBuckets.isEmpty ? .unavailable("暂无可用额度分组") : .ok,
+            status: sortedBuckets.isEmpty ? .unavailable(L10n.agyNoGroups(.currentSystem())) : .ok,
             updatedAt: now
         )
     }

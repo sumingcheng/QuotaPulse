@@ -5,6 +5,12 @@ All notable changes to **QuotaPulse** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-20
+
+### Added
+- **Bilingual Localization (English & 简体中文)**: Automatically follows macOS system language by default (`CFBundleLocalizations = ["en", "zh_CN"]`), with instant live switching (`Follow System` / `English` / `简体中文`) inside the right-click menu. All ring labels (`Mem`/`内存`, `10C`/`10核`, `7d`/`周`), detail drawers, tooltips, error states, and context menus are fully localized.
+- **Language-Matched Previews**: English `README.md` showcases English UI previews (`assets/preview*.png`) and `README.zh-CN.md` showcases Chinese UI previews (`assets/preview_zh*.png`).
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

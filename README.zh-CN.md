@@ -25,9 +25,9 @@
 ## 实机效果预览
 
 <p align="center">
-  <img src="assets/preview.png" width="380" alt="QuotaPulse 深色模式预览" />
+  <img src="assets/preview_zh.png" width="380" alt="QuotaPulse 深色模式预览" />
   &nbsp;
-  <img src="assets/preview_light.png" width="380" alt="QuotaPulse 浅色模式预览" />
+  <img src="assets/preview_zh_light.png" width="380" alt="QuotaPulse 浅色模式预览" />
 </p>
 
 ```text
@@ -60,6 +60,7 @@
 
 ## 核心特性
 
+- **原生中英双语（默认跟随系统）**：自动识别 macOS 系统首选语言，同时支持在右键菜单「语言 / Language」里一键热切换 `跟随系统` / `English` / `简体中文`，无需重启即时生效。
 - **零干扰动态圆环小卡片**：无标题栏、无产品名、无按钮，左键点开即纯粹展示 `CPU` / `内存` | `AGY 5h` / `AGY 周` | `Codex 5h` / `Codex 周` | `Claude 5h` / `Claude 周` 圆环仪表（未安装的 CLI 与无 5 小时限制的周期自动隐藏），轻点任意圆环平滑展开对应周期明细，全部设置与退出统一收进右键菜单。
 - **Mach 内核直采系统指标（零子进程开销）**
   - **CPU**：直接调用 Darwin `host_processor_info` 计算内核 ticks 差值（总占用、用户态/系统态占比、核心数与 1m/5m 平均负载），绝不轮询 `top` / `ps`。
@@ -96,7 +97,7 @@
 
 ### 方式一：直接下载预编译 `.dmg` 安装包（推荐）
 
-1. 前往 [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) 下载 **`QuotaPulse-v0.2.0-macos-arm64.dmg`**（约 `1.9 MB`，仅支持 Apple Silicon）。
+1. 前往 [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) 下载 **`QuotaPulse-v0.3.0-macos-arm64.dmg`**（约 `1.8 MB`，仅支持 Apple Silicon）。
 2. 双击打开 `.dmg`，将 **QuotaPulse** 拖入 **Applications（应用程序）** 文件夹。
 3. 预发布版本采用本地自签名，如首次打开遇到 macOS 安全拦截，在终端执行一次解除隔离属性即可：
    ```bash
@@ -131,7 +132,7 @@ swift test
 ./scripts/build_and_install.sh
 
 # 或打包生成可分发的 Apple Silicon .dmg 安装镜像（输出至 ./dist/）
-./scripts/package_dmg.sh 0.2.0
+./scripts/package_dmg.sh 0.3.0
 
 # 启动应用
 open -a QuotaPulse
@@ -163,7 +164,7 @@ Codex status: ok plan: PRO
 ## 日常使用
 
 - **左键点击菜单栏图标**：展开零干扰 4 枚圆环玻璃卡片，每次点开自动静默刷新一次硬件与 `agy` / `codex` 额度（5 秒防抖）；轻点任意圆环平滑展开明细。
-- **右键（或 Ctrl + 点击）菜单栏图标**：呼出原生 macOS 菜单，集中管理全部设置（状态栏样式、内存 `%`/`GB`、后台刷新周期、开机自启与退出）。
+- **右键（或 Ctrl + 点击）菜单栏图标**：呼出原生 macOS 菜单，集中管理全部设置（状态栏样式、内存 `%`/`GB`、后台刷新周期、语言 `跟随系统`/`English`/`简体中文`、开机自启与退出）。
 
 ---
 

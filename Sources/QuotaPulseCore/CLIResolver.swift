@@ -7,18 +7,16 @@ public enum CLIExecutionError: Error, LocalizedError, Sendable {
     case launchFailed(String, String)
 
     public var errorDescription: String? {
+        let lang = ResolvedLanguage.currentSystem()
         switch self {
         case .binaryNotFound(let name):
-            return "\(name) 未安装或不在 PATH 中"
+            return L10n.cliNotFound(name, lang)
         case .timeout(let name):
-            return "\(name) 查询超时"
+            return L10n.cliTimeout(name, lang)
         case .nonZeroExit(let name, let code, let detail):
-            if detail.isEmpty {
-                return "\(name) 返回错误码 \(code)"
-            }
-            return "\(name) 失败 (\(code)): \(detail)"
+            return L10n.cliNonZero(name, code: code, detail: detail, lang)
         case .launchFailed(let name, let reason):
-            return "无法启动 \(name): \(reason)"
+            return L10n.cliLaunchFailed(name, reason: reason, lang)
         }
     }
 }

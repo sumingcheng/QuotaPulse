@@ -76,7 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             system: store.system,
             providers: store.visibleQuotaProviders,
             style: store.menuBarStyle,
-            memoryUnit: store.memoryUnit
+            memoryUnit: store.memoryUnit,
+            language: store.resolvedLanguage
         )
     }
 
@@ -160,46 +161,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func showContextMenu(anchor button: NSStatusBarButton) {
         popover?.performClose(nil)
         guard let store else { return }
+        let lang = store.resolvedLanguage
 
         let menu = NSMenu()
 
         let styleSubmenu = NSMenu()
         for style in MenuBarStyle.allCases {
-            let item = NSMenuItem(title: style.displayName, action: #selector(menuSelectStyle(_:)), keyEquivalent: "")
+            let item = NSMenuItem(
+                title: L10n.menuBarStyleOption(style, lang),
+                action: #selector(menuSelectStyle(_:)),
+                keyEquivalent: ""
+            )
             item.target = self
             item.representedObject = style.rawValue
             item.state = (store.menuBarStyle == style) ? .on : .off
             styleSubmenu.addItem(item)
         }
-        let styleParent = NSMenuItem(title: "菜单栏样式", action: nil, keyEquivalent: "")
+        let styleParent = NSMenuItem(title: L10n.menuBarStyleTitle(lang), action: nil, keyEquivalent: "")
         styleParent.submenu = styleSubmenu
         menu.addItem(styleParent)
 
-        let toggleUnitTitle = store.memoryUnit == .percent ? "内存改为显示 GB" : "内存改为显示百分比"
-        let unitItem = NSMenuItem(title: toggleUnitTitle, action: #selector(menuToggleMemoryUnit), keyEquivalent: "")
+        let unitItem = NSMenuItem(
+            title: L10n.toggleMemoryUnitTitle(current: store.memoryUnit, lang),
+            action: #selector(menuToggleMemoryUnit),
+            keyEquivalent: ""
+        )
         unitItem.target = self
         menu.addItem(unitItem)
 
         let intervalSubmenu = NSMenu()
         for interval in QuotaRefreshInterval.allCases {
-            let item = NSMenuItem(title: "每 \(interval.rawValue / 60) 分钟", action: #selector(menuSelectInterval(_:)), keyEquivalent: "")
+            let item = NSMenuItem(
+                title: L10n.refreshIntervalOption(interval, lang),
+                action: #selector(menuSelectInterval(_:)),
+                keyEquivalent: ""
+            )
             item.target = self
             item.representedObject = interval.rawValue
             item.state = (store.quotaInterval == interval) ? .on : .off
             intervalSubmenu.addItem(item)
         }
-        let intervalParent = NSMenuItem(title: "后台刷新周期", action: nil, keyEquivalent: "")
+        let intervalParent = NSMenuItem(title: L10n.refreshIntervalTitle(lang), action: nil, keyEquivalent: "")
         intervalParent.submenu = intervalSubmenu
         menu.addItem(intervalParent)
 
-        let loginItem = NSMenuItem(title: "开机自动启动", action: #selector(menuToggleLaunchAtLogin), keyEquivalent: "")
+        let langSubmenu = NSMenu()
+        for option in AppLanguage.allCases {
+            let item = NSMenuItem(
+                title: L10n.languageOption(option, lang),
+                action: #selector(menuSelectLanguage(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = (store.appLanguage == option) ? .on : .off
+            langSubmenu.addItem(item)
+        }
+        let langParent = NSMenuItem(title: L10n.languageMenuTitle(lang), action: nil, keyEquivalent: "")
+        langParent.submenu = langSubmenu
+        menu.addItem(langParent)
+
+        let loginItem = NSMenuItem(
+            title: L10n.launchAtLoginTitle(lang),
+            action: #selector(menuToggleLaunchAtLogin),
+            keyEquivalent: ""
+        )
         loginItem.target = self
         loginItem.state = store.launchAtLogin ? .on : .off
         menu.addItem(loginItem)
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "退出", action: #selector(menuQuit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: L10n.quitTitle(lang), action: #selector(menuQuit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -221,6 +254,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc private func menuSelectInterval(_ sender: NSMenuItem) {
         guard let store, let raw = sender.representedObject as? Int, let interval = QuotaRefreshInterval(rawValue: raw) else { return }
         store.quotaInterval = interval
+    }
+
+    @objc private func menuSelectLanguage(_ sender: NSMenuItem) {
+        guard let store, let raw = sender.representedObject as? String, let lang = AppLanguage(rawValue: raw) else { return }
+        store.appLanguage = lang
     }
 
     @objc private func menuToggleLaunchAtLogin() {

@@ -97,10 +97,13 @@ final class ParserAndMetricsTests: XCTestCase {
         XCTAssertEqual(snapshot.headlineRemainingPercent, 57)
 
         // Codex with BOTH 5h and Weekly should emit 2 rings ordered 5h then Weekly
-        let rings = snapshot.windowRings(displayPrefix: "Codex")
-        XCTAssertEqual(rings.map(\.title), ["Codex 5h", "Codex 周"])
-        XCTAssertEqual(Int(rings[0].remainingPercent ?? -1), 88)
-        XCTAssertEqual(Int(rings[1].remainingPercent ?? -1), 57)
+        let ringsZH = snapshot.windowRings(displayPrefix: "Codex", language: .chinese)
+        XCTAssertEqual(ringsZH.map(\.title), ["Codex 5h", "Codex 周"])
+        XCTAssertEqual(Int(ringsZH[0].remainingPercent ?? -1), 88)
+        XCTAssertEqual(Int(ringsZH[1].remainingPercent ?? -1), 57)
+
+        let ringsEN = snapshot.windowRings(displayPrefix: "Codex", language: .english)
+        XCTAssertEqual(ringsEN.map(\.title), ["Codex 5h", "Codex 7d"])
     }
 
     func testWindowRingsOmitsMissingFiveHourLimit() throws {
@@ -124,7 +127,7 @@ final class ParserAndMetricsTests: XCTestCase {
         """.data(using: .utf8)!
 
         let codexSnap = try CodexQuotaProvider.parseRateLimitsRPC(jsonLine: weeklyOnly)
-        let codexRings = codexSnap.windowRings(displayPrefix: "Codex")
+        let codexRings = codexSnap.windowRings(displayPrefix: "Codex", language: .chinese)
         XCTAssertEqual(codexRings.count, 1)
         XCTAssertEqual(codexRings[0].title, "Codex 周")
         XCTAssertEqual(Int(codexRings[0].remainingPercent ?? -1), 99)
@@ -141,7 +144,7 @@ final class ParserAndMetricsTests: XCTestCase {
             ],
             status: .ok
         )
-        let agyRings = agySnap.windowRings(displayPrefix: "AGY")
+        let agyRings = agySnap.windowRings(displayPrefix: "AGY", language: .chinese)
         XCTAssertEqual(agyRings.map(\.title), ["AGY 5h", "AGY 周"])
         XCTAssertEqual(agyRings[0].detailBuckets.count, 2)
         XCTAssertEqual(agyRings[1].detailBuckets.count, 2)
@@ -187,7 +190,7 @@ final class ParserAndMetricsTests: XCTestCase {
         let provider = ClaudeCodeQuotaProvider(snapshotURL: tempFile, detectInstalledCLI: { true })
         let fetched = await provider.fetch(now: now)
         XCTAssertEqual(fetched.status, .ok)
-        let rings = fetched.windowRings(displayPrefix: "Claude")
+        let rings = fetched.windowRings(displayPrefix: "Claude", language: .chinese)
         XCTAssertEqual(rings.map(\.title), ["Claude 5h", "Claude 周"])
         XCTAssertEqual(Int(rings[0].remainingPercent ?? -1), 66)
         XCTAssertEqual(Int(rings[1].remainingPercent ?? -1), 88)
@@ -195,7 +198,7 @@ final class ParserAndMetricsTests: XCTestCase {
         // 2. Expired 5h window is automatically omitted while valid 7d remains
         let later = now.addingTimeInterval(4 * 3600)
         let fetchedLater = await provider.fetch(now: later)
-        let ringsLater = fetchedLater.windowRings(displayPrefix: "Claude")
+        let ringsLater = fetchedLater.windowRings(displayPrefix: "Claude", language: .chinese)
         XCTAssertEqual(ringsLater.map(\.title), ["Claude 周"])
 
         // 3. ISO-8601 flat usage format with model-specific weekly bucket
@@ -211,8 +214,8 @@ final class ParserAndMetricsTests: XCTestCase {
         let parsedFlat = try ClaudeCodeQuotaProvider.parse(jsonData: flatISO, now: refNow)
         XCTAssertEqual(parsedFlat.status, .ok)
         XCTAssertEqual(parsedFlat.creditsNote, "Extra 12/100")
-        let flatRings = parsedFlat.windowRings(displayPrefix: "Claude")
-        XCTAssertEqual(flatRings.map(\.title), ["Claude 5h", "Claude 周"])
+        let flatRings = parsedFlat.windowRings(displayPrefix: "Claude", language: .english)
+        XCTAssertEqual(flatRings.map(\.title), ["Claude 5h", "Claude 7d"])
         XCTAssertEqual(Int(flatRings[0].remainingPercent ?? -1), 75)
         XCTAssertEqual(Int(flatRings[1].remainingPercent ?? -1), 60) // min(60, 90)
         XCTAssertEqual(flatRings[1].detailBuckets.count, 2)
@@ -224,7 +227,25 @@ final class ParserAndMetricsTests: XCTestCase {
         let absentSnap = await absentProvider.fetch(now: now)
         XCTAssertEqual(absentSnap.status, .notInstalled)
         XCTAssertFalse(absentSnap.isVisibleInUI)
-        XCTAssertTrue(absentSnap.windowRings(displayPrefix: "Claude").isEmpty)
+        XCTAssertTrue(absentSnap.windowRings(displayPrefix: "Claude", language: .english).isEmpty)
+    }
+
+    func testBilingualSystemLanguageResolutionAndStrings() {
+        XCTAssertEqual(AppLanguage.system.resolved(preferredLanguages: ["zh-Hans-CN", "en-US"]), .chinese)
+        XCTAssertEqual(AppLanguage.system.resolved(preferredLanguages: ["zh-Hant-TW"]), .chinese)
+        XCTAssertEqual(AppLanguage.system.resolved(preferredLanguages: ["en-US"]), .english)
+        XCTAssertEqual(AppLanguage.system.resolved(preferredLanguages: ["ja-JP"]), .english)
+        XCTAssertEqual(AppLanguage.english.resolved(preferredLanguages: ["zh-Hans-CN"]), .english)
+        XCTAssertEqual(AppLanguage.chinese.resolved(preferredLanguages: ["en-US"]), .chinese)
+
+        XCTAssertEqual(L10n.memoryTitle(.english), "Mem")
+        XCTAssertEqual(L10n.memoryTitle(.chinese), "内存")
+        XCTAssertEqual(L10n.cores(10, .english), "10C")
+        XCTAssertEqual(L10n.cores(10, .chinese), "10核")
+        XCTAssertEqual(L10n.shortWindow("weekly", .english), "7d")
+        XCTAssertEqual(L10n.shortWindow("weekly", .chinese), "周")
+        XCTAssertEqual(L10n.languageMenuTitle(.english), "Language")
+        XCTAssertEqual(L10n.languageMenuTitle(.chinese), "语言")
     }
 
     func testSystemMonitorSamplesRealHostMetrics() {

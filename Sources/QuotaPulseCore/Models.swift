@@ -202,9 +202,12 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
         status != .notInstalled
     }
 
-    /// Builds one ring per active rolling window (e.g., `5h` and `周`).
+    /// Builds one ring per active rolling window (e.g., `5h` and `7d` / `周`).
     /// Windows that the provider does not enforce (e.g., Codex PRO without a 5h cap) are omitted automatically.
-    public func windowRings(displayPrefix: String? = nil) -> [QuotaWindowRing] {
+    public func windowRings(
+        displayPrefix: String? = nil,
+        language: ResolvedLanguage = .currentSystem()
+    ) -> [QuotaWindowRing] {
         guard status != .notInstalled else { return [] }
         let prefix = displayPrefix ?? shortCode
 
@@ -254,7 +257,7 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
                 default: return false
                 }
             }
-            let suffix = Self.shortWindowDisplay(key)
+            let suffix = L10n.shortWindow(key, language)
             return QuotaWindowRing(
                 id: "\(shortCode.lowercased())-\(key)",
                 windowKey: key,
@@ -282,15 +285,6 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
         case "daily": return 1
         case "weekly": return 2
         default: return 3
-        }
-    }
-
-    private static func shortWindowDisplay(_ key: String) -> String {
-        switch key {
-        case "5h": return "5h"
-        case "daily": return "日"
-        case "weekly": return "周"
-        default: return key
         }
     }
 

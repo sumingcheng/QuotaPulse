@@ -31,7 +31,7 @@ enum PreviewRenderer {
         let cpuHistory = buildSparkline(realSamples: cpuSamples, targetCount: 20)
         let memHistory = buildSparkline(realSamples: memSamples, targetCount: 20)
 
-        let store = MonitorStore()
+        let store = MonitorStore(persistPreferences: false)
         store.menuBarStyle = .icon
         store.memoryUnit = .percent
         store.applyPreviewData(
@@ -45,27 +45,43 @@ enum PreviewRenderer {
 
         let providers = [agy, codex, claude]
 
-        let darkPopover = renderPopover(store: store, appearance: NSAppearance(named: .darkAqua)!)
-        let darkData = composeShowcasePNG(
-            popoverBitmap: darkPopover,
+        // Render English previews (primary README.md)
+        store.appLanguage = .english
+        let darkEnPopover = renderPopover(store: store, appearance: NSAppearance(named: .darkAqua)!)
+        try composeShowcasePNG(
+            popoverBitmap: darkEnPopover,
             system: latestSys,
             providers: providers,
             isDark: true
-        )
-        let darkPath = outputDir.appendingPathComponent("preview.png")
-        try darkData.write(to: darkPath)
-        print("Rendered live dark preview: \(darkPath.path) (popover size: \(Int(darkPopover.size.width))x\(Int(darkPopover.size.height))pt)")
+        ).write(to: outputDir.appendingPathComponent("preview.png"))
 
-        let lightPopover = renderPopover(store: store, appearance: NSAppearance(named: .aqua)!)
-        let lightData = composeShowcasePNG(
-            popoverBitmap: lightPopover,
+        let lightEnPopover = renderPopover(store: store, appearance: NSAppearance(named: .aqua)!)
+        try composeShowcasePNG(
+            popoverBitmap: lightEnPopover,
             system: latestSys,
             providers: providers,
             isDark: false
-        )
-        let lightPath = outputDir.appendingPathComponent("preview_light.png")
-        try lightData.write(to: lightPath)
-        print("Rendered live light preview: \(lightPath.path)")
+        ).write(to: outputDir.appendingPathComponent("preview_light.png"))
+
+        // Render Simplified Chinese previews (README.zh-CN.md)
+        store.appLanguage = .chinese
+        let darkZhPopover = renderPopover(store: store, appearance: NSAppearance(named: .darkAqua)!)
+        try composeShowcasePNG(
+            popoverBitmap: darkZhPopover,
+            system: latestSys,
+            providers: providers,
+            isDark: true
+        ).write(to: outputDir.appendingPathComponent("preview_zh.png"))
+
+        let lightZhPopover = renderPopover(store: store, appearance: NSAppearance(named: .aqua)!)
+        try composeShowcasePNG(
+            popoverBitmap: lightZhPopover,
+            system: latestSys,
+            providers: providers,
+            isDark: false
+        ).write(to: outputDir.appendingPathComponent("preview_zh_light.png"))
+
+        print("Rendered EN + ZH live previews in \(outputDir.path) (size: \(Int(darkEnPopover.size.width))x\(Int(darkEnPopover.size.height))pt)")
     }
 
     private static func buildSparkline(realSamples: [Double], targetCount: Int) -> [Double] {

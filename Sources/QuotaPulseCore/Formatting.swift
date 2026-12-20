@@ -24,11 +24,15 @@ public enum PulseFormatting {
     }
 
     /// Formats a future reset timestamp as a concise relative countdown (e.g. "2h 54m", "4d 18h").
-    public static func formatResetCountdown(to date: Date?, from now: Date = Date()) -> String? {
+    public static func formatResetCountdown(
+        to date: Date?,
+        from now: Date = Date(),
+        language: ResolvedLanguage = .currentSystem()
+    ) -> String? {
         guard let date else { return nil }
         let delta = Int(date.timeIntervalSince(now))
         if delta <= 0 {
-            return "即将重置"
+            return L10n.resetSoon(language)
         }
         if delta < 60 {
             return "<1m"
@@ -49,14 +53,18 @@ public enum PulseFormatting {
     }
 
     /// Formats elapsed time since last update.
-    public static func formatAge(since date: Date?, now: Date = Date()) -> String {
-        guard let date, date != .distantPast else { return "尚未更新" }
+    public static func formatAge(
+        since date: Date?,
+        now: Date = Date(),
+        language: ResolvedLanguage = .currentSystem()
+    ) -> String {
+        guard let date, date != .distantPast else { return L10n.neverUpdated(language) }
         let delta = max(0, Int(now.timeIntervalSince(date)))
-        if delta < 5 { return "刚刚" }
-        if delta < 60 { return "\(delta)s 前" }
+        if delta < 5 { return L10n.justNow(language) }
+        if delta < 60 { return L10n.secondsAgo(delta, language) }
         let mins = delta / 60
-        if mins < 60 { return "\(mins)m 前" }
-        return "\(mins / 60)h 前"
+        if mins < 60 { return L10n.minutesAgo(mins, language) }
+        return L10n.hoursAgo(mins / 60, language)
     }
 
     /// Plain-text summary string used for tooltips, diagnostics, and accessibility labels.
@@ -64,7 +72,8 @@ public enum PulseFormatting {
         system: SystemSnapshot,
         providers: [ProviderQuotaSnapshot],
         style: MenuBarStyle,
-        memoryUnit: MemoryDisplayUnit
+        memoryUnit: MemoryDisplayUnit,
+        language: ResolvedLanguage = .currentSystem()
     ) -> String {
         let cpuText = "\(Int(system.cpu.totalPercent.rounded()))%"
         let memText: String
@@ -89,7 +98,7 @@ public enum PulseFormatting {
 
         switch style {
         case .icon:
-            let base = ["CPU \(cpuText)", "内存 \(memText)"] + providerParts
+            let base = ["CPU \(cpuText)", "\(L10n.memoryTitle(language)) \(memText)"] + providerParts
             return base.joined(separator: " · ")
         case .stacked:
             let right = providerParts.joined(separator: " ")

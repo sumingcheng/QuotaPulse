@@ -60,7 +60,8 @@ Most developer status bar utilities either wrap a Chromium runtime (Electron) or
 
 ## Features
 
-- **Zero-Chrome Dynamic Apple Ring Popover**: Shows `CPU`, `Memory` | `AGY 5h` & `AGY Weekly` | `Codex 5h` & `Codex Weekly` | `Claude 5h` & `Claude Weekly` as pure circular gauges with no header chrome or buttons. Uninstalled CLIs and absent 5-hour caps are hidden automatically; tap any ring to smoothly inspect details, and right-click the menu bar icon for settings or quit.
+- **Bilingual UI (English & 简体中文)**: Automatically follows your macOS system language by default, with instant switching (`Follow System` / `English` / `简体中文`) from the right-click menu—no restart required.
+- **Zero-Chrome Dynamic Apple Ring Popover**: Shows `CPU`, `Memory` | `AGY 5h` & `AGY 7d` | `Codex 5h` & `Codex 7d` | `Claude 5h` & `Claude 7d` as pure circular gauges with no header chrome or buttons. Uninstalled CLIs and absent 5-hour caps are hidden automatically; tap any ring to smoothly inspect details, and right-click the menu bar icon for settings or quit.
 - **Direct Mach Kernel Telemetry (Zero Subprocesses)**
   - **CPU**: Reads kernel ticks directly via `host_processor_info` (total, user, system, core count, and 1m/5m load averages). Never spawns `top` or `ps`.
   - **Memory**: Matches macOS Activity Monitor (`App + Wired + Compressed`) via `host_statistics64` plus real-time kernel memory pressure (`kern.memorystatus_vm_pressure_level`).
@@ -119,7 +120,7 @@ flowchart LR
 
 ### Option 1: Download Pre-Built macOS DMG (Recommended)
 
-1. Download **`QuotaPulse-v0.2.0-macos-arm64.dmg`** from [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) (~1.9 MB, Apple Silicon only).
+1. Download **`QuotaPulse-v0.3.0-macos-arm64.dmg`** from [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) (~1.8 MB, Apple Silicon only).
 2. Open the `.dmg` and drag **QuotaPulse** into **Applications**.
 3. Since pre-release builds are ad-hoc signed, if macOS blocks the first launch, run once in Terminal:
    ```bash
@@ -155,7 +156,7 @@ swift test
 ./scripts/build_and_install.sh
 
 # Or package a distributable Apple Silicon .dmg into ./dist/
-./scripts/package_dmg.sh 0.2.0
+./scripts/package_dmg.sh 0.3.0
 
 # Launch QuotaPulse
 open -a QuotaPulse
@@ -189,7 +190,7 @@ Codex status: ok plan: PRO
 ## Usage & Shortcuts
 
 - **Left-click menu bar icon**: Open the pure zero-chrome 4-ring glass popover and automatically refresh CPU, Memory, `agy`, and `codex` quotas silently (with a 5s debounce). Tap any ring to smoothly reveal its detailed breakdown.
-- **Right-click (or Ctrl-click) menu bar icon**: Native macOS menu for all preferences (Menu bar style, Memory `%`/`GB`, Background polling interval `1m`/`3m`/`5m`/`10m`, Launch at Login, Quit).
+- **Right-click (or Ctrl-click) menu bar icon**: Native macOS menu for all preferences (Menu bar style, Memory `%`/`GB`, Background polling interval `1m`/`3m`/`5m`/`10m`, Language `Follow System`/`English`/`简体中文`, Launch at Login, Quit).
 
 ---
 

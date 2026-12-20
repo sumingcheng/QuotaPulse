@@ -17,7 +17,8 @@ enum StatusBarRenderer {
         system: SystemSnapshot,
         providers: [ProviderQuotaSnapshot],
         style: MenuBarStyle,
-        memoryUnit: MemoryDisplayUnit
+        memoryUnit: MemoryDisplayUnit,
+        language: ResolvedLanguage
     ) {
         let visible = providers.filter(\.isVisibleInUI)
 
@@ -25,7 +26,8 @@ enum StatusBarRenderer {
             system: system,
             providers: visible,
             style: .icon,
-            memoryUnit: memoryUnit
+            memoryUnit: memoryUnit,
+            language: language
         )
 
         switch style {

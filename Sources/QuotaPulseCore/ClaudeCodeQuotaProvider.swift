@@ -49,7 +49,7 @@ public struct ClaudeCodeQuotaProvider: Sendable {
                     return ProviderQuotaSnapshot(
                         providerName: "Claude Code",
                         shortCode: "CLD",
-                        status: .unavailable("等待下一次 Claude Code 对话同步额度"),
+                        status: .unavailable(L10n.claudeWaitingSession(.currentSystem())),
                         updatedAt: now
                     )
                 }
@@ -64,7 +64,7 @@ public struct ClaudeCodeQuotaProvider: Sendable {
                     return ProviderQuotaSnapshot(
                         providerName: "Claude Code",
                         shortCode: "CLD",
-                        status: .error("额度缓存解析失败"),
+                        status: .error(L10n.claudeParseError(.currentSystem())),
                         updatedAt: now
                     )
                 }
@@ -75,7 +75,7 @@ public struct ClaudeCodeQuotaProvider: Sendable {
             return ProviderQuotaSnapshot(
                 providerName: "Claude Code",
                 shortCode: "CLD",
-                status: .unavailable("请在 ~/.claude/settings.json 配置 statusLine"),
+                status: .unavailable(L10n.claudeSetupHint(.currentSystem())),
                 updatedAt: now
             )
         }
@@ -285,7 +285,7 @@ public struct ClaudeCodeQuotaProvider: Sendable {
                 planBadge: cached.planBadge,
                 buckets: activeBuckets,
                 creditsNote: cached.creditsNote,
-                status: activeBuckets.isEmpty ? .unavailable("等待下一次对话刷新额度") : .ok,
+                status: activeBuckets.isEmpty ? .unavailable(L10n.claudeWaitingSession(.currentSystem())) : .ok,
                 updatedAt: Date(timeIntervalSince1970: cached.updatedAt)
             )
         }
@@ -337,7 +337,7 @@ public struct ClaudeCodeQuotaProvider: Sendable {
             planBadge: nil,
             buckets: buckets,
             creditsNote: creditsNote,
-            status: buckets.isEmpty ? .unavailable("当前会话暂无额度字段") : .ok,
+            status: buckets.isEmpty ? .unavailable(L10n.claudeNoRateLimits(.currentSystem())) : .ok,
             updatedAt: now
         )
     }

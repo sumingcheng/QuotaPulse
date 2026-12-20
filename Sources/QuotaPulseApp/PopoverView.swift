@@ -20,6 +20,10 @@ struct PopoverView: View {
         let rings: [QuotaWindowRing]
     }
 
+    private var lang: ResolvedLanguage {
+        store.resolvedLanguage
+    }
+
     private var visibleSections: [ProviderSection] {
         let specs: [(ProviderQuotaSnapshot, String)] = [
             (store.agy, "AGY"),
@@ -27,7 +31,7 @@ struct PopoverView: View {
             (store.claude, "Claude")
         ]
         return specs.compactMap { snap, prefix in
-            let rings = snap.windowRings(displayPrefix: prefix)
+            let rings = snap.windowRings(displayPrefix: prefix, language: lang)
             guard !rings.isEmpty else { return nil }
             return ProviderSection(id: snap.shortCode, snapshot: snap, rings: rings)
         }
@@ -80,8 +84,8 @@ struct PopoverView: View {
         return HStack(spacing: 0) {
             // Section 1: Hardware (CPU & Memory)
             RingGaugeTile(
-                title: "CPU",
-                subtitle: "\(cpu.coreCount)核",
+                title: L10n.cpuTitle(lang),
+                subtitle: L10n.cores(cpu.coreCount, lang),
                 valueText: "\(Int(cpu.totalPercent.rounded()))%",
                 progress: cpu.totalPercent / 100.0,
                 tint: cpuRingColor(cpu.totalPercent),
@@ -91,7 +95,7 @@ struct PopoverView: View {
             }
 
             RingGaugeTile(
-                title: "内存",
+                title: L10n.memoryTitle(lang),
                 subtitle: PulseFormatting.formatMemoryRatio(usedBytes: mem.usedBytes, totalBytes: mem.totalBytes),
                 valueText: "\(Int(mem.usedPercent.rounded()))%",
                 progress: mem.usedPercent / 100.0,
@@ -144,9 +148,9 @@ struct PopoverView: View {
             case .cpu:
                 let c = store.system.cpu
                 HStack {
-                    Text(String(format: "用户 %.0f%% · 系统 %.0f%%", c.userPercent, c.systemPercent))
+                    Text(L10n.cpuUserSys(user: c.userPercent, sys: c.systemPercent, lang))
                     Spacer()
-                    Text(String(format: "负载 %.2f / %.2f", c.loadAvg1m, c.loadAvg5m))
+                    Text(L10n.cpuLoad(avg1m: c.loadAvg1m, avg5m: c.loadAvg5m, lang))
                         .foregroundStyle(.tertiary)
                 }
                 .font(.system(size: 10).monospacedDigit())
@@ -158,8 +162,15 @@ struct PopoverView: View {
                     Circle()
                         .fill(pressureColor(m.pressure))
                         .frame(width: 5.5, height: 5.5)
-                    Text("App \(PulseFormatting.formatGB(m.appBytes, compact: true)) · 联动 \(PulseFormatting.formatGB(m.wiredBytes, compact: true)) · 压缩 \(PulseFormatting.formatGB(m.compressedBytes, compact: true))")
-                        .lineLimit(1)
+                    Text(
+                        L10n.memoryBreakdown(
+                            app: PulseFormatting.formatGB(m.appBytes, compact: true),
+                            wired: PulseFormatting.formatGB(m.wiredBytes, compact: true),
+                            compressed: PulseFormatting.formatGB(m.compressedBytes, compact: true),
+                            lang
+                        )
+                    )
+                    .lineLimit(1)
                     Spacer(minLength: 0)
                 }
                 .font(.system(size: 10).monospacedDigit())
@@ -202,8 +213,8 @@ struct PopoverView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer()
-                        if let reset = PulseFormatting.formatResetCountdown(to: b.resetAt) {
-                            Text("重置 \(reset)")
+                        if let reset = PulseFormatting.formatResetCountdown(to: b.resetAt, language: lang) {
+                            Text(L10n.resetPrefix(reset, lang))
                                 .font(.system(size: 9.5).monospacedDigit())
                                 .foregroundStyle(.tertiary)
                         }
@@ -220,7 +231,7 @@ struct PopoverView: View {
                 }
             }
         case .idle, .loading:
-            Text("正在读取本地 \(snapshot.shortCode) 额度…")
+            Text(L10n.loadingProvider(snapshot.shortCode, lang))
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
         case .notInstalled:
@@ -244,25 +255,21 @@ struct PopoverView: View {
     private func ringSubtitle(_ ring: QuotaWindowRing, planBadge: String?) -> String {
         if ring.status != .ok {
             switch ring.status {
-            case .idle, .loading: return "读取中"
+            case .idle, .loading: return L10n.statusLoading(lang)
             case .notInstalled: return ""
-            case .unavailable: return "待配置"
-            case .error: return "异常"
+            case .unavailable: return L10n.statusSetup(lang)
+            case .error: return L10n.statusError(lang)
             case .ok: break
             }
         }
-        if let reset = PulseFormatting.formatResetCountdown(to: ring.resetAt) {
+        if let reset = PulseFormatting.formatResetCountdown(to: ring.resetAt, language: lang) {
             return compactCountdown(reset)
         }
-        return planBadge ?? "满额"
+        return planBadge ?? L10n.statusFull(lang)
     }
 
     private func shortWindow(_ label: String) -> String {
-        switch label.lowercased() {
-        case "weekly": return "周"
-        case "daily": return "日"
-        default: return label
-        }
+        L10n.shortWindow(label, lang)
     }
 
     private func compactCountdown(_ raw: String) -> String {

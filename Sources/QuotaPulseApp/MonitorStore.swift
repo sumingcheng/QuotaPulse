@@ -21,7 +21,9 @@ final class MonitorStore: ObservableObject {
 
     @Published var menuBarStyle: MenuBarStyle {
         didSet {
-            UserDefaults.standard.set(menuBarStyle.rawValue, forKey: Keys.menuBarStyle)
+            if persistPreferences {
+                UserDefaults.standard.set(menuBarStyle.rawValue, forKey: Keys.menuBarStyle)
+            }
             rescheduleSystemTimer()
             notifyStatusBar()
         }
@@ -29,16 +31,33 @@ final class MonitorStore: ObservableObject {
 
     @Published var memoryUnit: MemoryDisplayUnit {
         didSet {
-            UserDefaults.standard.set(memoryUnit.rawValue, forKey: Keys.memoryUnit)
+            if persistPreferences {
+                UserDefaults.standard.set(memoryUnit.rawValue, forKey: Keys.memoryUnit)
+            }
             notifyStatusBar()
         }
     }
 
     @Published var quotaInterval: QuotaRefreshInterval {
         didSet {
-            UserDefaults.standard.set(quotaInterval.rawValue, forKey: Keys.quotaInterval)
+            if persistPreferences {
+                UserDefaults.standard.set(quotaInterval.rawValue, forKey: Keys.quotaInterval)
+            }
             rescheduleQuotaTimer()
         }
+    }
+
+    @Published var appLanguage: AppLanguage {
+        didSet {
+            if persistPreferences {
+                UserDefaults.standard.set(appLanguage.rawValue, forKey: Keys.appLanguage)
+            }
+            notifyStatusBar()
+        }
+    }
+
+    var resolvedLanguage: ResolvedLanguage {
+        appLanguage.resolved()
     }
 
     var onStatusBarNeedsUpdate: (() -> Void)?
@@ -47,8 +66,10 @@ final class MonitorStore: ObservableObject {
         static let menuBarStyle = "quotapulse.menuBarStyle"
         static let memoryUnit = "quotapulse.memoryUnit"
         static let quotaInterval = "quotapulse.quotaInterval"
+        static let appLanguage = "quotapulse.appLanguage"
     }
 
+    private let persistPreferences: Bool
     private let systemMonitor = SystemMonitor()
     private let agyProvider = AntigravityQuotaProvider()
     private let codexProvider = CodexQuotaProvider()
@@ -60,7 +81,8 @@ final class MonitorStore: ObservableObject {
     private var isPopoverOpen: Bool = false
     private let samplerQueue = DispatchQueue(label: "io.github.sumingcheng.quotapulse.sampler", qos: .utility)
 
-    init() {
+    init(persistPreferences: Bool = true) {
+        self.persistPreferences = persistPreferences
         let defaults = UserDefaults.standard
         if let rawStyle = defaults.string(forKey: Keys.menuBarStyle),
            let parsed = MenuBarStyle(rawValue: rawStyle) {
@@ -81,6 +103,13 @@ final class MonitorStore: ObservableObject {
             self.quotaInterval = parsed
         } else {
             self.quotaInterval = .threeMinutes
+        }
+
+        if let rawLang = defaults.string(forKey: Keys.appLanguage),
+           let parsed = AppLanguage(rawValue: rawLang) {
+            self.appLanguage = parsed
+        } else {
+            self.appLanguage = .system
         }
 
         syncLaunchAtLoginState()
