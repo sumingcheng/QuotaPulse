@@ -91,7 +91,6 @@ enum StatusBarRenderer {
     private static let criticalBrandMarkImage = makeBrandMarkImage(alertColor: .systemRed)
 
     private static var lastButtonID: ObjectIdentifier?
-    private static var lastTooltip: String?
     private static var lastSignature: RenderSignature?
 
     static func apply(
@@ -99,26 +98,12 @@ enum StatusBarRenderer {
         system: SystemSnapshot,
         providers: [ProviderQuotaSnapshot],
         style: MenuBarStyle,
-        memoryUnit: MemoryDisplayUnit,
-        language: ResolvedLanguage
+        memoryUnit: MemoryDisplayUnit
     ) {
         let now = Date()
         let visible = providers.filter(\.isVisibleInUI)
         let buttonID = ObjectIdentifier(button)
         let isSameButton = (buttonID == lastButtonID)
-
-        let tooltip = PulseFormatting.menuBarSummaryText(
-            system: system,
-            providers: visible,
-            style: .icon,
-            memoryUnit: memoryUnit,
-            language: language,
-            asOf: now
-        )
-        if !isSameButton || tooltip != lastTooltip {
-            button.toolTip = tooltip
-            lastTooltip = tooltip
-        }
 
         switch style {
         case .icon:

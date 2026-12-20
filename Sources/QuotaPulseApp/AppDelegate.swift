@@ -5,11 +5,15 @@ import ServiceManagement
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSViewToolTipOwner {
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
     private var store: MonitorStore?
     private var wakeObserver: NSObjectProtocol?
+    private var lastToolTipStyle: MenuBarStyle?
+    private var lastToolTipUnit: MemoryDisplayUnit?
+    private var registeredToolTipWidth: CGFloat = 0
+    private var toolTipUpdatePending: Bool = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Prevent duplicate menu bar icons if launched more than once (deterministic tie-break avoids mutual exit).
@@ -39,12 +43,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         self.store = store
 
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.autosaveName = "io.github.sumingcheng.QuotaPulse.statusItem"
         self.statusItem = statusItem
 
         if let button = statusItem.button {
             button.target = self
             button.action = #selector(handleStatusItemClick(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.setAccessibilityTitle("QuotaPulse")
         }
 
         store.onStatusBarNeedsUpdate = { [weak self] in
@@ -73,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        statusItem?.button?.removeAllToolTips()
         store?.stop()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
@@ -86,6 +93,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             system: store.system,
             providers: store.visibleQuotaProviders,
             style: store.menuBarStyle,
+            memoryUnit: store.memoryUnit
+        )
+        // Register lazy tooltip tracking only on initial setup or when layout-affecting display settings change.
+        // Never mutate `button.toolTip` on background timer ticks, which triggers an AppKit NSToolTipManager bug
+        // where NSStatusBarButton tooltips pop up and follow the mouse cursor in the middle of the screen.
+        if lastToolTipStyle != store.menuBarStyle
+            || lastToolTipUnit != store.memoryUnit
+            || (store.menuBarStyle != .icon && button.bounds.width > registeredToolTipWidth) {
+            lastToolTipStyle = store.menuBarStyle
+            lastToolTipUnit = store.memoryUnit
+            scheduleToolTipRectUpdate()
+        }
+    }
+
+    private func scheduleToolTipRectUpdate() {
+        guard !toolTipUpdatePending else { return }
+        toolTipUpdatePending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.toolTipUpdatePending = false
+            guard let store = self.store, let button = self.statusItem?.button else { return }
+            button.window?.layoutIfNeeded()
+            button.removeAllToolTips()
+            let bounds = button.bounds
+            let width: CGFloat = (store.menuBarStyle == .icon)
+                ? max(bounds.width, 28)
+                : max(bounds.width + 64, 360)
+            let height = max(bounds.height, 24)
+            self.registeredToolTipWidth = width
+            button.addToolTip(
+                NSRect(x: 0, y: 0, width: width, height: height),
+                owner: self,
+                userData: nil
+            )
+        }
+    }
+
+    func view(
+        _ view: NSView,
+        stringForToolTip tag: NSView.ToolTipTag,
+        point: NSPoint,
+        userData data: UnsafeMutableRawPointer?
+    ) -> String {
+        guard let store,
+              popover?.isShown != true,
+              let window = view.window,
+              window.isVisible else {
+            return ""
+        }
+        // Only emit a tooltip when the pointer is genuinely over our status item window in the menu bar.
+        let buttonScreenRect = window.convertToScreen(view.convert(view.bounds, to: nil))
+        let allowedRect = window.frame.union(buttonScreenRect).insetBy(dx: -1, dy: -1)
+        guard view.bounds.contains(point),
+              allowedRect.contains(NSEvent.mouseLocation) else {
+            return ""
+        }
+        return PulseFormatting.menuBarSummaryText(
+            system: store.system,
+            providers: store.visibleQuotaProviders,
+            style: .icon,
             memoryUnit: store.memoryUnit,
             language: store.resolvedLanguage
         )
