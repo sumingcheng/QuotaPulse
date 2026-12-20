@@ -5,6 +5,24 @@ All notable changes to **QuotaPulse** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-20
+
+### Fixed (Full Codex Code Review Hardening)
+- **P0 Swift 6 Timer Isolation**: Moved `DispatchSourceTimer` creation into a `nonisolated` `@Sendable` factory so background timer callbacks never inherit `@MainActor` executor assertions.
+- **P1 Subprocess & Pipe Safety**:
+  - Added `F_SETNOSIGPIPE` + safe `Darwin.write` handling in `CodexQuotaProvider` to prevent `SIGPIPE` exits on closed stdin.
+  - Reaped children via bounded `SIGTERM` -> `SIGKILL` -> `waitUntilExit()` before ever reading `terminationStatus`.
+  - Started stdout readers strictly after successful launch, discarded unused stderr to `/dev/null`, capped stdout/RPC buffers at 1 MiB, added bounded post-exit drain deadlines for inherited pipes, and propagated Swift Task cancellation.
+  - Replaced raw upstream stderr / RPC error text with strictly allowlisted, localized `QuotaStatusReason` codes so `--probe` and UI never leak account details.
+  - Hardened `scripts/build_and_install.sh` with pre-verified staging, targeted process shutdown, and atomic swap with rollback.
+- **P2 Resource, Cache, UI & Packaging Fixes**:
+  - Reused a single `mach_host_self()` port in `SystemMonitor` with `mach_port_deallocate` in `deinit` and serialized CPU tick capture under one lock.
+  - Switched popover open debounce to a monotonic `ContinuousClock` independent of Claude session `updatedAt`.
+  - Validated Codex `initialize` errors, preserved dictionary keys in `rateLimitsByLimitId`, and guarded timestamps against `Double`->`Int` overflow (`1e30`).
+  - Separated external Claude `statusLine` decoding from internal cache decoding, enforced `0600` creation via `open(2)` before atomic `rename(2)`, preserved unexpired cached windows on empty/partial `statusLine` ticks, enforced a 6-hour TTL on undated windows, and hid uninstalled Claude even when stale caches exist.
+  - Filtered expired AGY/Codex windows out of headline percentages/rings, added horizontal/vertical scroll bounds for 9+ rings or tall details, cleared disappeared ring selections, surfaced `SMAppService` `.requiresApproval` state cleanly, and unified versioning in `VERSION` + versioned `.sha256` manifests.
+  - Added 13 unit & fake-CLI subprocess lifecycle tests (including Mach port send-right leak verification and recursive JSON privacy schema assertions).
+
 ## [0.3.0] - 2026-12-20
 
 ### Added

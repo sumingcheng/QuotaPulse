@@ -19,7 +19,7 @@ A clear description of what happened.
 2. ...
 
 ## Probe output (optional)
-Run `/Applications/QuotaPulse.app/Contents/MacOS/QuotaPulse --probe` and paste the output below (the probe output contains no tokens or credentials, only percentages and reset times):
+Run `/Applications/QuotaPulse.app/Contents/MacOS/QuotaPulse --probe` and paste the output below (QuotaPulse maps errors to allowlisted status codes and never prints credentials, though please review before posting):
 
 ```text
 

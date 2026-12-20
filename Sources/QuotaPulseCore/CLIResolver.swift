@@ -1,22 +1,26 @@
+import Darwin
 import Foundation
 
-public enum CLIExecutionError: Error, LocalizedError, Sendable {
+public enum CLIExecutionError: Error, Sendable, Equatable {
     case binaryNotFound(String)
     case timeout(String)
-    case nonZeroExit(String, Int32, String)
-    case launchFailed(String, String)
+    case nonZeroExit(String, Int32)
+    case launchFailed(String)
+    case outputLimitExceeded(String)
+    case incompleteOutput(String)
+    case brokenPipe(String)
+    case cancelled
 
-    public var errorDescription: String? {
-        let lang = ResolvedLanguage.currentSystem()
+    public var statusReason: QuotaStatusReason {
         switch self {
-        case .binaryNotFound(let name):
-            return L10n.cliNotFound(name, lang)
-        case .timeout(let name):
-            return L10n.cliTimeout(name, lang)
-        case .nonZeroExit(let name, let code, let detail):
-            return L10n.cliNonZero(name, code: code, detail: detail, lang)
-        case .launchFailed(let name, let reason):
-            return L10n.cliLaunchFailed(name, reason: reason, lang)
+        case .binaryNotFound(let name): return .cliNotFound(tool: name)
+        case .timeout(let name): return .cliTimedOut(tool: name)
+        case .nonZeroExit(let name, let code): return .cliFailed(tool: name, code: code)
+        case .launchFailed(let name): return .cliLaunchFailed(tool: name)
+        case .outputLimitExceeded(let name): return .cliOutputLimitExceeded(tool: name)
+        case .incompleteOutput(let name): return .cliIncompleteOutput(tool: name)
+        case .brokenPipe(let name): return .cliBrokenPipe(tool: name)
+        case .cancelled: return .cancelled
         }
     }
 }
@@ -24,10 +28,31 @@ public enum CLIExecutionError: Error, LocalizedError, Sendable {
 public struct CLIProcessResult: Sendable {
     public let exitCode: Int32
     public let stdout: Data
-    public let stderr: Data
+}
+
+/// Thread-safe cooperative cancellation flag shared between `withTaskCancellationHandler` and blocking I/O loops.
+public final class ProcessCancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    public init() {}
+
+    public func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    public var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
 }
 
 public enum CLIResolver {
+    public static let defaultMaxStdoutBytes = 1_048_576 // 1 MiB cap against runaway CLI output
+
     /// GUI macOS apps launched via Finder/LaunchServices receive a minimal PATH (`/usr/bin:/bin`).
     /// Always search common user and Homebrew tool locations explicitly.
     public static func searchPaths() -> [String] {
@@ -74,113 +99,161 @@ public enum CLIResolver {
         return env
     }
 
-    /// Runs a command without shell interpolation, draining stdout/stderr concurrently to avoid pipe deadlocks,
-    /// with a strict timeout and guaranteed termination.
+    /// Terminates a running child process with SIGTERM, waits up to `graceMilliseconds`,
+    /// escalates to SIGKILL if still alive, and always reaps via `waitUntilExit()`.
+    public static func terminateAndReap(_ process: Process, graceMilliseconds: Int = 300) {
+        if process.isRunning {
+            process.terminate()
+            let deadline = Date().addingTimeInterval(Double(graceMilliseconds) / 1000.0)
+            while process.isRunning && Date() < deadline {
+                usleep(15_000) // 15 ms
+            }
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
+        }
+        process.waitUntilExit()
+    }
+
+    /// Runs a command without shell interpolation, enforcing:
+    /// - Single-owner descriptor lifetime (readers start strictly after successful launch)
+    /// - Bounded memory cap (`maxStdoutBytes`)
+    /// - Bounded post-exit drain window (detects inherited pipe descriptors held by descendants)
+    /// - Cooperative Swift Task cancellation + bounded SIGTERM -> SIGKILL reaping
+    /// - Discarded stderr (`FileHandle.nullDevice`) to prevent stderr pipe bloat or leakage
     public static func run(
         executable: URL,
         arguments: [String],
         toolName: String,
-        timeoutSeconds: TimeInterval = 12
+        timeoutSeconds: TimeInterval = 12,
+        maxStdoutBytes: Int = defaultMaxStdoutBytes,
+        postExitDrainSeconds: TimeInterval = 0.35
     ) async throws -> CLIProcessResult {
-        try await withCheckedThrowingContinuation { continuation in
-            let queue = DispatchQueue(label: "io.github.sumingcheng.quotapulse.cli.\(toolName)", qos: .utility)
-            queue.async {
-                let process = Process()
-                process.executableURL = executable
-                process.arguments = arguments
-                process.environment = buildEnvironment()
+        if Task.isCancelled {
+            throw CLIExecutionError.cancelled
+        }
 
-                let stdoutPipe = Pipe()
-                let stderrPipe = Pipe()
-                process.standardOutput = stdoutPipe
-                process.standardError = stderrPipe
-                process.standardInput = FileHandle.nullDevice
+        let cancelFlag = ProcessCancelFlag()
 
-                final class Box: @unchecked Sendable {
-                    var stdout = Data()
-                    var stderr = Data()
-                    var timedOut = false
-                    var finished = false
-                    let lock = NSLock()
-                }
-                let box = Box()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let queue = DispatchQueue(label: "io.github.sumingcheng.quotapulse.cli.\(toolName)", qos: .utility)
+                queue.async {
+                    let process = Process()
+                    process.executableURL = executable
+                    process.arguments = arguments
+                    process.environment = buildEnvironment()
 
-                let readGroup = DispatchGroup()
+                    let stdoutPipe = Pipe()
+                    process.standardOutput = stdoutPipe
+                    process.standardError = FileHandle.nullDevice
+                    process.standardInput = FileHandle.nullDevice
 
-                readGroup.enter()
-                DispatchQueue.global(qos: .utility).async {
-                    let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                    box.lock.lock()
-                    box.stdout = data
-                    box.lock.unlock()
-                    readGroup.leave()
-                }
+                    let readHandle = stdoutPipe.fileHandleForReading
 
-                readGroup.enter()
-                DispatchQueue.global(qos: .utility).async {
-                    let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-                    box.lock.lock()
-                    box.stderr = data
-                    box.lock.unlock()
-                    readGroup.leave()
-                }
-
-                do {
-                    try process.run()
-                } catch {
-                    try? stdoutPipe.fileHandleForReading.close()
-                    try? stderrPipe.fileHandleForReading.close()
-                    continuation.resume(throwing: CLIExecutionError.launchFailed(toolName, error.localizedDescription))
-                    return
-                }
-
-                let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
-                timer.schedule(deadline: .now() + timeoutSeconds)
-                timer.setEventHandler {
-                    box.lock.lock()
-                    let alreadyFinished = box.finished
-                    if !alreadyFinished {
-                        box.timedOut = true
+                    do {
+                        try process.run()
+                    } catch {
+                        try? readHandle.close()
+                        try? stdoutPipe.fileHandleForWriting.close()
+                        continuation.resume(throwing: CLIExecutionError.launchFailed(toolName))
+                        return
                     }
-                    box.lock.unlock()
 
-                    if !alreadyFinished && process.isRunning {
-                        process.terminate()
-                        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
-                            if process.isRunning {
-                                kill(process.processIdentifier, SIGKILL)
+                    defer {
+                        try? readHandle.close()
+                    }
+
+                    let fd = readHandle.fileDescriptor
+                    let startTime = Date()
+                    let hardDeadline = startTime.addingTimeInterval(timeoutSeconds)
+                    var exitDetectedAt: Date?
+                    var stdout = Data()
+                    var chunk = [UInt8](repeating: 0, count: 8192)
+                    var reachedEOF = false
+
+                    while !reachedEOF {
+                        if cancelFlag.isCancelled {
+                            terminateAndReap(process)
+                            continuation.resume(throwing: CLIExecutionError.cancelled)
+                            return
+                        }
+
+                        let now = Date()
+                        if now >= hardDeadline {
+                            terminateAndReap(process)
+                            continuation.resume(throwing: CLIExecutionError.timeout(toolName))
+                            return
+                        }
+
+                        if !process.isRunning {
+                            if exitDetectedAt == nil {
+                                exitDetectedAt = now
+                            } else if let exitAt = exitDetectedAt, now.timeIntervalSince(exitAt) >= postExitDrainSeconds {
+                                // Child exited, yet an inherited descendant still holds stdout open.
+                                process.waitUntilExit()
+                                continuation.resume(throwing: CLIExecutionError.incompleteOutput(toolName))
+                                return
+                            }
+                        }
+
+                        var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                        let pollRet = Darwin.poll(&pfd, 1, 80)
+                        if pollRet < 0 {
+                            if errno == EINTR { continue }
+                            terminateAndReap(process)
+                            continuation.resume(throwing: CLIExecutionError.incompleteOutput(toolName))
+                            return
+                        }
+                        if pollRet == 0 {
+                            continue
+                        }
+
+                        if (pfd.revents & Int16(POLLIN | POLLHUP | POLLERR)) != 0 {
+                            let n = Darwin.read(fd, &chunk, chunk.count)
+                            if n > 0 {
+                                if stdout.count + n > maxStdoutBytes {
+                                    terminateAndReap(process)
+                                    continuation.resume(throwing: CLIExecutionError.outputLimitExceeded(toolName))
+                                    return
+                                }
+                                stdout.append(contentsOf: chunk[0..<n])
+                            } else if n == 0 {
+                                reachedEOF = true
+                            } else if errno != EINTR && errno != EAGAIN {
+                                terminateAndReap(process)
+                                continuation.resume(throwing: CLIExecutionError.incompleteOutput(toolName))
+                                return
                             }
                         }
                     }
+
+                    // Stdout hit EOF; wait up to remaining deadline for process exit before reading terminationStatus.
+                    while process.isRunning {
+                        if cancelFlag.isCancelled {
+                            terminateAndReap(process)
+                            continuation.resume(throwing: CLIExecutionError.cancelled)
+                            return
+                        }
+                        if Date() >= hardDeadline {
+                            terminateAndReap(process)
+                            continuation.resume(throwing: CLIExecutionError.timeout(toolName))
+                            return
+                        }
+                        usleep(15_000)
+                    }
+
+                    process.waitUntilExit()
+                    let exitCode = process.terminationStatus
+
+                    continuation.resume(returning: CLIProcessResult(
+                        exitCode: exitCode,
+                        stdout: stdout
+                    ))
                 }
-                timer.resume()
-
-                process.waitUntilExit()
-                timer.cancel()
-
-                box.lock.lock()
-                box.finished = true
-                let timedOut = box.timedOut
-                box.lock.unlock()
-
-                _ = readGroup.wait(timeout: .now() + 2.0)
-
-                if timedOut {
-                    continuation.resume(throwing: CLIExecutionError.timeout(toolName))
-                    return
-                }
-
-                box.lock.lock()
-                let outData = box.stdout
-                let errData = box.stderr
-                box.lock.unlock()
-
-                continuation.resume(returning: CLIProcessResult(
-                    exitCode: process.terminationStatus,
-                    stdout: outData,
-                    stderr: errData
-                ))
             }
+        } onCancel: {
+            cancelFlag.cancel()
         }
     }
 }

@@ -120,7 +120,7 @@ flowchart LR
 
 ### Option 1: Download Pre-Built macOS DMG (Recommended)
 
-1. Download **`QuotaPulse-v0.3.0-macos-arm64.dmg`** from [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) (~1.8 MB, Apple Silicon only).
+1. Download **`QuotaPulse-v0.3.1-macos-arm64.dmg`** from [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) (~1.9 MB, Apple Silicon only).
 2. Open the `.dmg` and drag **QuotaPulse** into **Applications**.
 3. Since pre-release builds are ad-hoc signed, if macOS blocks the first launch, run once in Terminal:
    ```bash
@@ -155,8 +155,8 @@ swift test
 # Build optimized release bundle, generate app icon, ad-hoc sign, and install to /Applications/QuotaPulse.app
 ./scripts/build_and_install.sh
 
-# Or package a distributable Apple Silicon .dmg into ./dist/
-./scripts/package_dmg.sh 0.3.0
+# Or package a distributable Apple Silicon .dmg into ./dist/ (reads ./VERSION by default)
+./scripts/package_dmg.sh
 
 # Launch QuotaPulse
 open -a QuotaPulse

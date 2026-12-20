@@ -2,191 +2,265 @@ import Darwin
 import Foundation
 
 /// Fetches live Codex rate limits via the official `codex app-server --stdio` JSON-RPC 2.0 protocol
-/// (`initialize` -> `initialized` -> `account/rateLimits/read`), then immediately shuts down the ephemeral process.
-/// Never reads, stores, or logs credentials or account identifiers.
+/// (`initialize` -> `initialized` -> `account/rateLimits/read`), then immediately terminates and reaps the child.
+/// Never reads, stores, or logs credentials, account identifiers, or raw upstream error strings.
 public struct CodexQuotaProvider: Sendable {
-    public init() {}
+    public static let maxRPCBufferBytes = 1_048_576 // 1 MiB frame cap
 
-    public func fetch() async -> ProviderQuotaSnapshot {
-        guard let codexURL = CLIResolver.resolveExecutable(named: "codex") else {
+    private let resolveBinary: @Sendable () -> URL?
+    private let timeoutSeconds: TimeInterval
+    private let maxBufferBytes: Int
+
+    public init(
+        resolveBinary: @escaping @Sendable () -> URL? = { CLIResolver.resolveExecutable(named: "codex") },
+        timeoutSeconds: TimeInterval = 12,
+        maxBufferBytes: Int = CodexQuotaProvider.maxRPCBufferBytes
+    ) {
+        self.resolveBinary = resolveBinary
+        self.timeoutSeconds = timeoutSeconds
+        self.maxBufferBytes = maxBufferBytes
+    }
+
+    public func fetch(now: Date = Date()) async -> ProviderQuotaSnapshot {
+        guard let codexURL = resolveBinary() else {
             return ProviderQuotaSnapshot(
                 providerName: "Codex",
                 shortCode: "CDX",
                 status: .notInstalled,
-                updatedAt: Date()
+                updatedAt: now
             )
         }
 
         do {
-            let responseLine = try await queryRateLimitsRPC(codexURL: codexURL, timeoutSeconds: 12)
+            let responseLine = try await queryRateLimitsRPC(codexURL: codexURL)
             return try Self.parseRateLimitsRPC(jsonLine: responseLine, now: Date())
+        } catch let initErr as CodexInitError {
+            return ProviderQuotaSnapshot(
+                providerName: "Codex",
+                shortCode: "CDX",
+                status: .error(.rpcInitFailed(code: initErr.code)),
+                updatedAt: Date()
+            )
+        } catch let cliErr as CLIExecutionError {
+            return ProviderQuotaSnapshot(
+                providerName: "Codex",
+                shortCode: "CDX",
+                status: .error(cliErr.statusReason),
+                updatedAt: Date()
+            )
         } catch {
             return ProviderQuotaSnapshot(
                 providerName: "Codex",
                 shortCode: "CDX",
-                status: .error(error.localizedDescription),
+                status: .error(.codexEmptyResponse),
                 updatedAt: Date()
             )
         }
     }
 
-    private func queryRateLimitsRPC(codexURL: URL, timeoutSeconds: TimeInterval) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            let queue = DispatchQueue(label: "io.github.sumingcheng.quotapulse.codex.rpc", qos: .utility)
-            queue.async {
-                let process = Process()
-                process.executableURL = codexURL
-                process.arguments = ["app-server", "--stdio"]
-                process.environment = CLIResolver.buildEnvironment()
+    private struct CodexInitError: Error {
+        let code: Int?
+    }
 
-                let stdinPipe = Pipe()
-                let stdoutPipe = Pipe()
-                let stderrPipe = Pipe()
-                process.standardInput = stdinPipe
-                process.standardOutput = stdoutPipe
-                process.standardError = stderrPipe
+    private func queryRateLimitsRPC(codexURL: URL) async throws -> Data {
+        if Task.isCancelled {
+            throw CLIExecutionError.cancelled
+        }
 
-                do {
-                    try process.run()
-                } catch {
-                    continuation.resume(throwing: CLIExecutionError.launchFailed("codex", error.localizedDescription))
-                    return
-                }
+        let cancelFlag = ProcessCancelFlag()
+        let timeout = self.timeoutSeconds
+        let bufferCap = self.maxBufferBytes
 
-                // Drain stderr in background so buffer never stalls
-                DispatchQueue.global(qos: .utility).async {
-                    _ = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-                }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let queue = DispatchQueue(label: "io.github.sumingcheng.quotapulse.codex.rpc", qos: .utility)
+                queue.async {
+                    let process = Process()
+                    process.executableURL = codexURL
+                    process.arguments = ["app-server", "--stdio"]
+                    process.environment = CLIResolver.buildEnvironment()
 
-                final class RPCState: @unchecked Sendable {
-                    var completed = false
-                    var timedOut = false
-                    let lock = NSLock()
-                }
-                let state = RPCState()
+                    let stdinPipe = Pipe()
+                    let stdoutPipe = Pipe()
+                    process.standardInput = stdinPipe
+                    process.standardOutput = stdoutPipe
+                    // Discard stderr directly at kernel level — zero unbounded pipe buffering or leaks
+                    process.standardError = FileHandle.nullDevice
 
-                let finish: (Result<Data, Error>) -> Void = { result in
-                    state.lock.lock()
-                    let already = state.completed
-                    state.completed = true
-                    state.lock.unlock()
-                    guard !already else { return }
+                    let writeHandle = stdinPipe.fileHandleForWriting
+                    let readHandle = stdoutPipe.fileHandleForReading
 
-                    try? stdinPipe.fileHandleForWriting.close()
-                    if process.isRunning {
-                        process.terminate()
-                        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
-                            if process.isRunning {
-                                kill(process.processIdentifier, SIGKILL)
+                    do {
+                        try process.run()
+                    } catch {
+                        try? writeHandle.close()
+                        try? readHandle.close()
+                        try? stdinPipe.fileHandleForReading.close()
+                        try? stdoutPipe.fileHandleForWriting.close()
+                        continuation.resume(throwing: CLIExecutionError.launchFailed("codex"))
+                        return
+                    }
+
+                    // Prevent SIGPIPE from killing QuotaPulse if child closes stdin early
+                    let writeFd = writeHandle.fileDescriptor
+                    _ = Darwin.fcntl(writeFd, F_SETNOSIGPIPE, 1)
+
+                    var stdinClosed = false
+                    func closeStdinOnce() {
+                        if !stdinClosed {
+                            stdinClosed = true
+                            try? writeHandle.close()
+                        }
+                    }
+
+                    func cleanupAndResume(_ result: Result<Data, Error>) {
+                        closeStdinOnce()
+                        CLIResolver.terminateAndReap(process)
+                        try? readHandle.close()
+                        continuation.resume(with: result)
+                    }
+
+                    func writeAllJSONLine(_ dict: [String: Any]) throws {
+                        guard !stdinClosed else {
+                            throw CLIExecutionError.brokenPipe("codex")
+                        }
+                        var line = try JSONSerialization.data(withJSONObject: dict)
+                        line.append(0x0A)
+                        try line.withUnsafeBytes { rawBuf in
+                            guard let base = rawBuf.baseAddress else { return }
+                            var offset = 0
+                            while offset < rawBuf.count {
+                                let written = Darwin.write(writeFd, base.advanced(by: offset), rawBuf.count - offset)
+                                if written > 0 {
+                                    offset += written
+                                } else if written < 0 && errno == EINTR {
+                                    continue
+                                } else {
+                                    throw CLIExecutionError.brokenPipe("codex")
+                                }
                             }
                         }
                     }
-                    continuation.resume(with: result)
-                }
 
-                let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
-                timer.schedule(deadline: .now() + timeoutSeconds)
-                timer.setEventHandler {
-                    state.lock.lock()
-                    state.timedOut = true
-                    state.lock.unlock()
-                    finish(.failure(CLIExecutionError.timeout("codex")))
-                }
-                timer.resume()
-
-                func sendJSONLine(_ dict: [String: Any]) throws {
-                    let data = try JSONSerialization.data(withJSONObject: dict)
-                    var line = data
-                    line.append(0x0A)
-                    try stdinPipe.fileHandleForWriting.write(contentsOf: line)
-                }
-
-                do {
-                    try sendJSONLine([
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "initialize",
-                        "params": [
-                            "clientInfo": [
-                                "name": "quotapulse",
-                                "version": "1.0.0"
+                    do {
+                        try writeAllJSONLine([
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "initialize",
+                            "params": [
+                                "clientInfo": [
+                                    "name": "quotapulse",
+                                    "version": "0.3.1"
+                                ]
                             ]
-                        ]
-                    ])
-                } catch {
-                    timer.cancel()
-                    finish(.failure(error))
-                    return
-                }
-
-                let readHandle = stdoutPipe.fileHandleForReading
-                let fd = readHandle.fileDescriptor
-                var buffer = Data()
-                var readBuf = [UInt8](repeating: 0, count: 4096)
-                var sentRateLimitsRequest = false
-
-                while true {
-                    state.lock.lock()
-                    let done = state.completed || state.timedOut
-                    state.lock.unlock()
-                    if done { break }
-
-                    var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-                    let pollRet = Darwin.poll(&pfd, 1, 250)
-                    if pollRet == 0 {
-                        continue // Timeout slice; loop re-checks completion/timeout flag
-                    }
-                    if pollRet < 0 {
-                        if errno == EINTR { continue }
-                        break
+                        ])
+                    } catch {
+                        cleanupAndResume(.failure(error))
+                        return
                     }
 
-                    let bytesRead = Darwin.read(fd, &readBuf, readBuf.count)
-                    if bytesRead <= 0 {
-                        break
-                    }
-                    buffer.append(contentsOf: readBuf[0..<bytesRead])
+                    let readFd = readHandle.fileDescriptor
+                    let deadline = Date().addingTimeInterval(timeout)
+                    var buffer = Data()
+                    var readBuf = [UInt8](repeating: 0, count: 4096)
+                    var sentRateLimitsRequest = false
 
-                    while let newlineIndex = buffer.firstIndex(of: 0x0A) {
-                        let lineData = buffer[..<newlineIndex]
-                        buffer.removeSubrange(...newlineIndex)
-
-                        guard !lineData.isEmpty,
-                              let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
-                            continue
+                    while true {
+                        if cancelFlag.isCancelled {
+                            cleanupAndResume(.failure(CLIExecutionError.cancelled))
+                            return
+                        }
+                        if Date() >= deadline {
+                            cleanupAndResume(.failure(CLIExecutionError.timeout("codex")))
+                            return
                         }
 
-                        if let idNum = obj["id"] as? Int {
+                        var pfd = pollfd(fd: readFd, events: Int16(POLLIN), revents: 0)
+                        let pollRet = Darwin.poll(&pfd, 1, 100)
+                        if pollRet == 0 {
+                            continue
+                        }
+                        if pollRet < 0 {
+                            if errno == EINTR { continue }
+                            cleanupAndResume(.failure(CLIExecutionError.incompleteOutput("codex")))
+                            return
+                        }
+
+                        let bytesRead = Darwin.read(readFd, &readBuf, readBuf.count)
+                        if bytesRead < 0 {
+                            if errno == EINTR || errno == EAGAIN { continue }
+                            cleanupAndResume(.failure(CLIExecutionError.incompleteOutput("codex")))
+                            return
+                        }
+                        if bytesRead == 0 {
+                            // Unexpected EOF before receiving id=2 response:
+                            // Reap child BEFORE ever inspecting terminationStatus.
+                            closeStdinOnce()
+                            CLIResolver.terminateAndReap(process)
+                            try? readHandle.close()
+                            let code = process.terminationStatus
+                            if code != 0 {
+                                continuation.resume(throwing: CLIExecutionError.nonZeroExit("codex", code))
+                            } else {
+                                continuation.resume(throwing: CLIExecutionError.incompleteOutput("codex"))
+                            }
+                            return
+                        }
+
+                        if buffer.count + bytesRead > bufferCap {
+                            cleanupAndResume(.failure(CLIExecutionError.outputLimitExceeded("codex")))
+                            return
+                        }
+                        buffer.append(contentsOf: readBuf[0..<bytesRead])
+
+                        while let newlineIndex = buffer.firstIndex(of: 0x0A) {
+                            let lineData = Data(buffer[..<newlineIndex])
+                            buffer.removeSubrange(...newlineIndex)
+
+                            guard !lineData.isEmpty,
+                                  let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                                  let idNum = obj["id"] as? Int else {
+                                continue
+                            }
+
                             if idNum == 1 && !sentRateLimitsRequest {
+                                // Validate initialize response before proceeding
+                                if let errObj = obj["error"] as? [String: Any] {
+                                    let code = errObj["code"] as? Int
+                                    cleanupAndResume(.failure(CodexInitError(code: code)))
+                                    return
+                                }
+                                guard obj["result"] != nil else {
+                                    cleanupAndResume(.failure(CodexInitError(code: nil)))
+                                    return
+                                }
+
                                 sentRateLimitsRequest = true
                                 do {
-                                    try sendJSONLine([
+                                    try writeAllJSONLine([
                                         "jsonrpc": "2.0",
                                         "method": "initialized"
                                     ])
-                                    try sendJSONLine([
+                                    try writeAllJSONLine([
                                         "jsonrpc": "2.0",
                                         "id": 2,
                                         "method": "account/rateLimits/read",
                                         "params": [String: Any]()
                                     ])
                                 } catch {
-                                    timer.cancel()
-                                    finish(.failure(error))
+                                    cleanupAndResume(.failure(error))
                                     return
                                 }
                             } else if idNum == 2 {
-                                timer.cancel()
-                                finish(.success(Data(lineData)))
+                                cleanupAndResume(.success(lineData))
                                 return
                             }
                         }
                     }
                 }
-
-                timer.cancel()
-                finish(.failure(CLIExecutionError.nonZeroExit("codex", process.terminationStatus, "")))
             }
+        } onCancel: {
+            cancelFlag.cancel()
         }
     }
 
@@ -199,7 +273,6 @@ public struct CodexQuotaProvider: Sendable {
 
     struct RPCErrorPayload: Decodable {
         let code: Int?
-        let message: String?
     }
 
     struct RateLimitsResult: Decodable {
@@ -235,7 +308,7 @@ public struct CodexQuotaProvider: Sendable {
             return ProviderQuotaSnapshot(
                 providerName: "Codex",
                 shortCode: "CDX",
-                status: .error(rpcErr.message ?? "RPC 错误 (\(rpcErr.code ?? -1))"),
+                status: .error(.rpcError(code: rpcErr.code)),
                 updatedAt: now
             )
         }
@@ -244,96 +317,98 @@ public struct CodexQuotaProvider: Sendable {
             return ProviderQuotaSnapshot(
                 providerName: "Codex",
                 shortCode: "CDX",
-                status: .error(L10n.codexEmptyResult(.currentSystem())),
+                status: .error(.codexEmptyResponse),
                 updatedAt: now
             )
         }
 
-        // Collect unique limit entries, preferring the primary `rateLimits` first
-        var entries: [RateLimitEntry] = []
+        // Preserve resolved dictionary keys alongside each entry so entries missing embedded `limitId`
+        // still receive unique bucket IDs and distinct group labels.
+        var keyedEntries: [(key: String, entry: RateLimitEntry)] = []
         var seenIds = Set<String>()
 
         if let main = result.rateLimits {
-            let key = main.limitId ?? "codex"
+            let key = main.limitId.flatMap { $0.isEmpty ? nil : $0 } ?? "codex"
             seenIds.insert(key)
-            entries.append(main)
+            keyedEntries.append((key: key, entry: main))
         }
 
         if let byId = result.rateLimitsByLimitId {
-            for key in byId.keys.sorted() {
-                guard let entry = byId[key] else { continue }
-                let id = entry.limitId ?? key
-                if !seenIds.contains(id) {
-                    seenIds.insert(id)
-                    entries.append(entry)
+            for dictKey in byId.keys.sorted() {
+                guard let entry = byId[dictKey] else { continue }
+                let resolvedKey = entry.limitId.flatMap { $0.isEmpty ? nil : $0 } ?? dictKey
+                if !seenIds.contains(resolvedKey) {
+                    seenIds.insert(resolvedKey)
+                    keyedEntries.append((key: resolvedKey, entry: entry))
                 }
             }
         }
 
         var buckets: [QuotaBucket] = []
         var planBadge: String?
-        var creditsNote: String?
+        var creditsValue: QuotaCredits?
 
-        for entry in entries {
+        for (resolvedKey, entry) in keyedEntries {
             if planBadge == nil, let plan = entry.planType, !plan.isEmpty {
                 planBadge = plan.uppercased()
             }
 
-            if creditsNote == nil, let credits = entry.credits {
+            if creditsValue == nil, let credits = entry.credits {
                 if credits.unlimited == true {
-                    creditsNote = "Credits: Unlimited"
+                    creditsValue = .unlimited
                 } else if credits.hasCredits == true, let bal = credits.balance, !bal.isEmpty, bal != "0" {
-                    creditsNote = "Credits: \(bal)"
+                    creditsValue = .balance(bal)
                 }
             }
 
-            let groupName = formatEntryGroupName(entry)
-            let baseId = entry.limitId ?? "codex"
+            let groupName = formatEntryGroupName(entry, resolvedKey: resolvedKey)
 
-            if let primary = entry.primary {
+            if let primary = entry.primary, primary.usedPercent.isFinite {
                 let remaining = max(0.0, min(100.0, 100.0 - primary.usedPercent))
                 buckets.append(
                     QuotaBucket(
-                        id: "\(baseId)-primary",
+                        id: "\(resolvedKey)-primary",
                         group: groupName,
                         label: formatDurationLabel(mins: primary.windowDurationMins, fallback: "Primary"),
                         remainingPercent: remaining,
-                        resetAt: primary.resetsAt.map { Date(timeIntervalSince1970: $0) }
+                        resetAt: primary.resetsAt.flatMap(TimestampGuard.validatedDate(fromEpoch:))
                     )
                 )
             }
 
-            if let secondary = entry.secondary {
+            if let secondary = entry.secondary, secondary.usedPercent.isFinite {
                 let remaining = max(0.0, min(100.0, 100.0 - secondary.usedPercent))
                 buckets.append(
                     QuotaBucket(
-                        id: "\(baseId)-secondary",
+                        id: "\(resolvedKey)-secondary",
                         group: groupName,
                         label: formatDurationLabel(mins: secondary.windowDurationMins, fallback: "Secondary"),
                         remainingPercent: remaining,
-                        resetAt: secondary.resetsAt.map { Date(timeIntervalSince1970: $0) }
+                        resetAt: secondary.resetsAt.flatMap(TimestampGuard.validatedDate(fromEpoch:))
                     )
                 )
             }
         }
+
+        let activeCount = buckets.filter { !$0.isExpired(asOf: now) }.count
 
         return ProviderQuotaSnapshot(
             providerName: "Codex",
             shortCode: "CDX",
             planBadge: planBadge,
             buckets: buckets,
-            creditsNote: creditsNote,
-            status: buckets.isEmpty ? .unavailable(L10n.codexUnavailable(.currentSystem())) : .ok,
+            credits: creditsValue,
+            status: activeCount == 0 ? .unavailable(.codexNotSignedIn) : .ok,
             updatedAt: now
         )
     }
 
-    private static func formatEntryGroupName(_ entry: RateLimitEntry) -> String {
+    private static func formatEntryGroupName(_ entry: RateLimitEntry, resolvedKey: String) -> String {
         if let name = entry.limitName, !name.isEmpty {
             return name
         }
-        if let id = entry.limitId, !id.isEmpty, id.lowercased() != "codex" {
-            return id
+        if !resolvedKey.isEmpty, resolvedKey.lowercased() != "codex" {
+            return resolvedKey
         }
         return "Codex"
     }

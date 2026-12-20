@@ -97,7 +97,7 @@
 
 ### 方式一：直接下载预编译 `.dmg` 安装包（推荐）
 
-1. 前往 [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) 下载 **`QuotaPulse-v0.3.0-macos-arm64.dmg`**（约 `1.8 MB`，仅支持 Apple Silicon）。
+1. 前往 [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) 下载 **`QuotaPulse-v0.3.1-macos-arm64.dmg`**（约 `1.9 MB`，仅支持 Apple Silicon）。
 2. 双击打开 `.dmg`，将 **QuotaPulse** 拖入 **Applications（应用程序）** 文件夹。
 3. 预发布版本采用本地自签名，如首次打开遇到 macOS 安全拦截，在终端执行一次解除隔离属性即可：
    ```bash
@@ -131,8 +131,8 @@ swift test
 # 编译 Release 优化版、生成应用图标、本地自签名并安装到 /Applications/QuotaPulse.app
 ./scripts/build_and_install.sh
 
-# 或打包生成可分发的 Apple Silicon .dmg 安装镜像（输出至 ./dist/）
-./scripts/package_dmg.sh 0.3.0
+# 或打包生成可分发的 Apple Silicon .dmg 安装镜像（默认读取 ./VERSION，输出至 ./dist/）
+./scripts/package_dmg.sh
 
 # 启动应用
 open -a QuotaPulse

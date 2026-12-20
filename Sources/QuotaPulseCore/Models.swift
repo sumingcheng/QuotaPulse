@@ -141,6 +141,40 @@ public struct QuotaBucket: Sendable, Identifiable, Equatable {
         self.remainingPercent = min(100, max(0, remainingPercent))
         self.resetAt = resetAt
     }
+
+    public func isExpired(asOf now: Date) -> Bool {
+        guard let resetAt else { return false }
+        return resetAt <= now
+    }
+}
+
+/// Strictly allowlisted, sanitized status reasons (never stores raw CLI stderr or upstream error strings)
+/// and localized lazily at display time using the user's selected `AppLanguage`.
+public enum QuotaStatusReason: Sendable, Equatable {
+    case claudeNeedsStatusLine
+    case claudeWaitingForSession
+    case claudeCacheCorrupt
+    case claudeNoRateLimits
+    case agyParseFailed
+    case agyNoActiveGroups
+    case codexEmptyResponse
+    case codexNotSignedIn
+    case cliTimedOut(tool: String)
+    case cliNotFound(tool: String)
+    case cliFailed(tool: String, code: Int32)
+    case cliLaunchFailed(tool: String)
+    case cliOutputLimitExceeded(tool: String)
+    case cliIncompleteOutput(tool: String)
+    case cliBrokenPipe(tool: String)
+    case rpcInitFailed(code: Int?)
+    case rpcError(code: Int?)
+    case cancelled
+}
+
+public enum QuotaCredits: Sendable, Equatable {
+    case unlimited
+    case balance(String)
+    case extraUsage(used: Double?, limit: Double?)
 }
 
 public enum QuotaProviderStatus: Sendable, Equatable {
@@ -148,8 +182,8 @@ public enum QuotaProviderStatus: Sendable, Equatable {
     case loading
     case ok
     case notInstalled
-    case unavailable(String)
-    case error(String)
+    case unavailable(QuotaStatusReason)
+    case error(QuotaStatusReason)
 }
 
 public struct QuotaWindowRing: Sendable, Identifiable, Equatable {
@@ -185,16 +219,25 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
     public let shortCode: String
     public let planBadge: String?
     public let buckets: [QuotaBucket]
-    public let creditsNote: String?
+    public let credits: QuotaCredits?
     public let status: QuotaProviderStatus
     public let updatedAt: Date?
 
-    /// Headline remaining percentage shown in the menu bar:
-    /// lowest remaining percentage across active buckets so bottlenecks surface immediately.
-    public var headlineRemainingPercent: Int? {
-        guard !buckets.isEmpty else { return nil }
-        guard let minVal = buckets.map(\.remainingPercent).min() else { return nil }
+    /// Returns only unexpired buckets as of `now` so expired low-quota windows never linger as false alerts.
+    public func activeBuckets(asOf now: Date = Date()) -> [QuotaBucket] {
+        buckets.filter { !$0.isExpired(asOf: now) }
+    }
+
+    /// Headline remaining percentage shown in the menu bar and alert evaluation:
+    /// lowest remaining percentage across currently active (unexpired) buckets.
+    public func headlineRemainingPercent(asOf now: Date = Date()) -> Int? {
+        let active = activeBuckets(asOf: now)
+        guard !active.isEmpty, let minVal = active.map(\.remainingPercent).min() else { return nil }
         return Int(minVal.rounded())
+    }
+
+    public var headlineRemainingPercent: Int? {
+        headlineRemainingPercent(asOf: Date())
     }
 
     /// True when this provider should be shown in the UI (hides providers that are not installed locally).
@@ -202,16 +245,24 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
         status != .notInstalled
     }
 
-    /// Builds one ring per active rolling window (e.g., `5h` and `7d` / `周`).
+    /// Builds one ring per active (unexpired) rolling window (e.g., `5h` and `7d` / `周`).
     /// Windows that the provider does not enforce (e.g., Codex PRO without a 5h cap) are omitted automatically.
     public func windowRings(
         displayPrefix: String? = nil,
-        language: ResolvedLanguage = .currentSystem()
+        language: ResolvedLanguage = .currentSystem(),
+        asOf now: Date = Date()
     ) -> [QuotaWindowRing] {
         guard status != .notInstalled else { return [] }
         let prefix = displayPrefix ?? shortCode
 
-        guard status == .ok, !buckets.isEmpty else {
+        let active = activeBuckets(asOf: now)
+        guard status == .ok, !active.isEmpty else {
+            let effectiveStatus: QuotaProviderStatus
+            if status == .ok {
+                effectiveStatus = .unavailable(shortCode == "CLD" ? .claudeWaitingForSession : .agyNoActiveGroups)
+            } else {
+                effectiveStatus = status
+            }
             return [
                 QuotaWindowRing(
                     id: "\(shortCode.lowercased())-status",
@@ -220,16 +271,15 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
                     remainingPercent: nil,
                     resetAt: nil,
                     detailBuckets: [],
-                    status: status
+                    status: effectiveStatus
                 )
             ]
         }
 
-        // Preserve canonical window order: 5h -> Daily -> Weekly -> any custom window
         var grouped: [String: [QuotaBucket]] = [:]
         var keyOrder: [String] = []
 
-        for bucket in buckets {
+        for bucket in active {
             let key = Self.normalizedWindowKey(bucket.label)
             if grouped[key] == nil {
                 keyOrder.append(key)
@@ -246,7 +296,6 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
 
         return sortedKeys.compactMap { key -> QuotaWindowRing? in
             guard let items = grouped[key], !items.isEmpty else { return nil }
-            // Pick the tightest remaining % in this window; tie-break by earliest reset time
             let tightest = items.min { a, b in
                 if abs(a.remainingPercent - b.remainingPercent) > 0.01 {
                     return a.remainingPercent < b.remainingPercent
@@ -293,7 +342,7 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
         shortCode: String,
         planBadge: String? = nil,
         buckets: [QuotaBucket] = [],
-        creditsNote: String? = nil,
+        credits: QuotaCredits? = nil,
         status: QuotaProviderStatus = .idle,
         updatedAt: Date? = nil
     ) {
@@ -301,7 +350,7 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
         self.shortCode = shortCode
         self.planBadge = planBadge
         self.buckets = buckets
-        self.creditsNote = creditsNote
+        self.credits = credits
         self.status = status
         self.updatedAt = updatedAt
     }
@@ -312,6 +361,31 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
             shortCode: shortCode,
             status: .idle
         )
+    }
+}
+
+// MARK: - Timestamp Validation
+
+public enum TimestampGuard {
+    /// Sane Unix timestamp range: 2000-01-01 to 2100-01-01 (guards against malformed `1e30` or overflow epochs).
+    public static let minEpochSeconds: Double = 946_684_800
+    public static let maxEpochSeconds: Double = 4_102_444_800
+
+    public static func validatedDate(fromEpoch raw: Double) -> Date? {
+        guard raw.isFinite, raw > 0 else { return nil }
+        let seconds = raw > 10_000_000_000 ? raw / 1000.0 : raw
+        guard seconds.isFinite, seconds >= minEpochSeconds, seconds <= maxEpochSeconds else {
+            return nil
+        }
+        return Date(timeIntervalSince1970: seconds)
+    }
+
+    public static func validatedDate(_ date: Date) -> Date? {
+        let sec = date.timeIntervalSince1970
+        guard sec.isFinite, sec >= minEpochSeconds, sec <= maxEpochSeconds else {
+            return nil
+        }
+        return date
     }
 }
 
@@ -326,12 +400,7 @@ public enum MenuBarStyle: String, CaseIterable, Sendable, Identifiable {
     public var id: String { rawValue }
 
     public var displayName: String {
-        switch self {
-        case .icon: return "仅图标"
-        case .stacked: return "双行数值"
-        case .standard: return "标准单行"
-        case .compact: return "紧凑单行"
-        }
+        L10n.menuBarStyleOption(self, .currentSystem())
     }
 }
 

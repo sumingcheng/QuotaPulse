@@ -4,15 +4,22 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="QuotaPulse"
 BUNDLE_ID="io.github.sumingcheng.QuotaPulse"
-VERSION="${1:-0.1.0}"
+VERSION="${1:-$(tr -d '[:space:]' < "$PROJECT_DIR/VERSION")}"
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+    echo "ERROR: Invalid version format: $VERSION" >&2
+    exit 1
+fi
+BUILD_NUMBER="$(git -C "$PROJECT_DIR" rev-list --count HEAD 2>/dev/null || echo 1)"
+
 BUILD_DIR="$PROJECT_DIR/build"
 DIST_DIR="$PROJECT_DIR/dist"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 DMG_STAGING="$BUILD_DIR/dmg-staging"
 DMG_NAME="${APP_NAME}-v${VERSION}-macos-arm64.dmg"
 DMG_PATH="$DIST_DIR/$DMG_NAME"
+SHA_VERSIONED="$DIST_DIR/${APP_NAME}-v${VERSION}-macos-arm64.sha256"
 
-echo "==> Building $APP_NAME v$VERSION (Apple Silicon arm64 release)..."
+echo "==> Building $APP_NAME v$VERSION (build $BUILD_NUMBER, Apple Silicon arm64 release)..."
 cd "$PROJECT_DIR"
 swift build -c release --arch arm64
 BIN_PATH="$(swift build -c release --arch arm64 --show-bin-path)/$APP_NAME"
@@ -75,7 +82,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>$VERSION</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>$BUILD_NUMBER</string>
     <key>LSArchitecturePriority</key>
     <array>
         <string>arm64</string>
@@ -115,9 +122,9 @@ rm -rf "$DMG_STAGING"
 echo "==> Verifying DMG integrity..."
 hdiutil verify "$DMG_PATH"
 
-echo "==> Writing SHA256SUMS.txt..."
-(cd "$DIST_DIR" && shasum -a 256 "$DMG_NAME" > SHA256SUMS.txt)
+echo "==> Writing versioned checksum and SHA256SUMS.txt..."
+(cd "$DIST_DIR" && shasum -a 256 "$DMG_NAME" > "$(basename "$SHA_VERSIONED")" && cp "$(basename "$SHA_VERSIONED")" SHA256SUMS.txt)
 
 echo "==> Package ready:"
-ls -lh "$DMG_PATH" "$DIST_DIR/SHA256SUMS.txt"
-cat "$DIST_DIR/SHA256SUMS.txt"
+ls -lh "$DMG_PATH" "$SHA_VERSIONED" "$DIST_DIR/SHA256SUMS.txt"
+cat "$SHA_VERSIONED"

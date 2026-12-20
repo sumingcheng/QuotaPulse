@@ -4,15 +4,34 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="QuotaPulse"
 BUNDLE_ID="io.github.sumingcheng.QuotaPulse"
-VERSION="0.3.0"
+VERSION="${1:-$(tr -d '[:space:]' < "$PROJECT_DIR/VERSION")}"
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+    echo "ERROR: Invalid version format: $VERSION" >&2
+    exit 1
+fi
+BUILD_NUMBER="$(git -C "$PROJECT_DIR" rev-list --count HEAD 2>/dev/null || echo 1)"
+
 BUILD_DIR="$PROJECT_DIR/build"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 INSTALL_PATH="/Applications/$APP_NAME.app"
+STAGING_PATH="/Applications/.${APP_NAME}.app.staging.$$"
+BACKUP_PATH="/Applications/.${APP_NAME}.app.backup.$$"
 
-echo "==> Building $APP_NAME (release)..."
+cleanup_on_error() {
+    local code=$?
+    rm -rf "$STAGING_PATH"
+    if [[ -d "$BACKUP_PATH" && ! -d "$INSTALL_PATH" ]]; then
+        echo "==> Restoring previous $INSTALL_PATH after failed install..." >&2
+        mv "$BACKUP_PATH" "$INSTALL_PATH" || true
+    fi
+    exit "$code"
+}
+trap cleanup_on_error ERR INT TERM
+
+echo "==> Building $APP_NAME v$VERSION (build $BUILD_NUMBER, release arm64)..."
 cd "$PROJECT_DIR"
-swift build -c release
-BIN_PATH="$(swift build -c release --show-bin-path)/$APP_NAME"
+swift build -c release --arch arm64
+BIN_PATH="$(swift build -c release --arch arm64 --show-bin-path)/$APP_NAME"
 
 if [[ ! -x "$BIN_PATH" ]]; then
     echo "ERROR: Release binary not found at $BIN_PATH" >&2
@@ -65,7 +84,11 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>$VERSION</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>$BUILD_NUMBER</string>
+    <key>LSArchitecturePriority</key>
+    <array>
+        <string>arm64</string>
+    </array>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -78,18 +101,25 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-echo "==> Ad-hoc code signing..."
+echo "==> Ad-hoc code signing and pre-verifying bundle..."
 codesign --force --deep --sign - "$APP_BUNDLE"
+codesign --verify --deep --strict "$APP_BUNDLE"
 
-echo "==> Stopping existing $APP_NAME instance (if running)..."
-pkill -x "$APP_NAME" 2>/dev/null || true
+echo "==> Staging verified replacement alongside $INSTALL_PATH..."
+rm -rf "$STAGING_PATH" "$BACKUP_PATH"
+ditto "$APP_BUNDLE" "$STAGING_PATH"
+codesign --verify --deep --strict "$STAGING_PATH"
+
+echo "==> Stopping existing installed $APP_NAME instance (targeted path)..."
+pkill -f "^$INSTALL_PATH/Contents/MacOS/$APP_NAME" 2>/dev/null || true
 sleep 0.3
 
-echo "==> Installing to $INSTALL_PATH..."
-rm -rf "$INSTALL_PATH"
-ditto "$APP_BUNDLE" "$INSTALL_PATH"
+echo "==> Atomically swapping into $INSTALL_PATH..."
+if [[ -d "$INSTALL_PATH" ]]; then
+    mv "$INSTALL_PATH" "$BACKUP_PATH"
+fi
+mv "$STAGING_PATH" "$INSTALL_PATH"
+rm -rf "$BACKUP_PATH"
+trap - ERR INT TERM
 
-echo "==> Verifying signature..."
-codesign --verify --deep --strict "$INSTALL_PATH"
-
-echo "==> Installed successfully: $INSTALL_PATH"
+echo "==> Installed successfully: $INSTALL_PATH (v$VERSION build $BUILD_NUMBER)"

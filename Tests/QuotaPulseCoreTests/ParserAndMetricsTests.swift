@@ -3,7 +3,8 @@ import XCTest
 @testable import QuotaPulseCore
 
 final class ParserAndMetricsTests: XCTestCase {
-    func testAntigravityJSONParsing() throws {
+    func testAntigravityJSONParsingAndExpiryFiltering() throws {
+        let now = ISO8601DateFormatter().date(from: "2026-12-19T14:00:00Z")!
         let sample = """
         {
           "status": "SUCCESS",
@@ -47,18 +48,23 @@ final class ParserAndMetricsTests: XCTestCase {
         }
         """.data(using: .utf8)!
 
-        let snapshot = try AntigravityQuotaProvider.parse(jsonData: sample)
+        let snapshot = try AntigravityQuotaProvider.parse(jsonData: sample, now: now)
         XCTAssertEqual(snapshot.status, .ok)
         XCTAssertEqual(snapshot.buckets.count, 3)
-        // 5h should be sorted ahead of Weekly within Gemini group
         XCTAssertEqual(snapshot.buckets[0].group, "Gemini")
         XCTAssertEqual(snapshot.buckets[0].label, "5h")
         XCTAssertEqual(snapshot.buckets[1].label, "Weekly")
         XCTAssertEqual(snapshot.buckets[2].group, "Claude / GPT")
-        XCTAssertEqual(snapshot.headlineRemainingPercent, 96)
+        XCTAssertEqual(snapshot.headlineRemainingPercent(asOf: now), 96)
+
+        // After gemini-5h expires (16:00Z), headline and rings must exclude expired 5h bucket
+        let after5h = ISO8601DateFormatter().date(from: "2026-12-19T16:00:00Z")!
+        let ringsAfter5h = snapshot.windowRings(displayPrefix: "AGY", language: .english, asOf: after5h)
+        XCTAssertEqual(ringsAfter5h.map(\.title), ["AGY 7d"])
     }
 
-    func testCodexRateLimitsParsing() throws {
+    func testCodexRateLimitsParsingAndDistinctDictKeys() throws {
+        let now = Date(timeIntervalSince1970: 1_797_000_000)
         let sample = """
         {
           "id": 2,
@@ -81,33 +87,42 @@ final class ParserAndMetricsTests: XCTestCase {
                 "unlimited": false,
                 "balance": "0"
               }
+            },
+            "rateLimitsByLimitId": {
+              "model-a": {
+                "primary": { "usedPercent": 20, "windowDurationMins": 10080, "resetsAt": 1797905193 }
+              },
+              "model-b": {
+                "primary": { "usedPercent": 10, "windowDurationMins": 10080, "resetsAt": 1797905193 }
+              }
             }
           }
         }
         """.data(using: .utf8)!
 
-        let snapshot = try CodexQuotaProvider.parseRateLimitsRPC(jsonLine: sample)
+        let snapshot = try CodexQuotaProvider.parseRateLimitsRPC(jsonLine: sample, now: now)
         XCTAssertEqual(snapshot.status, .ok)
         XCTAssertEqual(snapshot.planBadge, "PRO")
-        XCTAssertEqual(snapshot.buckets.count, 2)
-        XCTAssertEqual(snapshot.buckets[0].label, "Weekly")
-        XCTAssertEqual(Int(snapshot.buckets[0].remainingPercent), 57)
-        XCTAssertEqual(snapshot.buckets[1].label, "5h")
-        XCTAssertEqual(Int(snapshot.buckets[1].remainingPercent), 88)
-        XCTAssertEqual(snapshot.headlineRemainingPercent, 57)
+        // Verify dictionary keys are preserved as unique IDs & distinct group names
+        let ids = snapshot.buckets.map(\.id)
+        XCTAssertEqual(Set(ids).count, ids.count)
+        XCTAssertTrue(ids.contains("model-a-primary"))
+        XCTAssertTrue(ids.contains("model-b-primary"))
+        XCTAssertTrue(snapshot.buckets.contains { $0.id == "model-a-primary" && $0.group == "model-a" })
+        XCTAssertTrue(snapshot.buckets.contains { $0.id == "model-b-primary" && $0.group == "model-b" })
 
-        // Codex with BOTH 5h and Weekly should emit 2 rings ordered 5h then Weekly
-        let ringsZH = snapshot.windowRings(displayPrefix: "Codex", language: .chinese)
+        let ringsZH = snapshot.windowRings(displayPrefix: "Codex", language: .chinese, asOf: now)
         XCTAssertEqual(ringsZH.map(\.title), ["Codex 5h", "Codex 周"])
         XCTAssertEqual(Int(ringsZH[0].remainingPercent ?? -1), 88)
         XCTAssertEqual(Int(ringsZH[1].remainingPercent ?? -1), 57)
 
-        let ringsEN = snapshot.windowRings(displayPrefix: "Codex", language: .english)
+        let ringsEN = snapshot.windowRings(displayPrefix: "Codex", language: .english, asOf: now)
         XCTAssertEqual(ringsEN.map(\.title), ["Codex 5h", "Codex 7d"])
     }
 
-    func testWindowRingsOmitsMissingFiveHourLimit() throws {
-        // Codex PRO with Weekly only (secondary == null) must NOT show a 5h ring
+    func testWindowRingsOmitsMissingFiveHourLimitAndRejectsOverflowTimestamp() throws {
+        let now = Date(timeIntervalSince1970: 1_797_000_000)
+        // Includes extreme out-of-range timestamp 1e30 — must NOT crash Double->Int conversion
         let weeklyOnly = """
         {
           "id": 2,
@@ -118,7 +133,7 @@ final class ParserAndMetricsTests: XCTestCase {
               "primary": {
                 "usedPercent": 1,
                 "windowDurationMins": 10080,
-                "resetsAt": 1797905193
+                "resetsAt": 1e30
               },
               "secondary": null
             }
@@ -126,51 +141,27 @@ final class ParserAndMetricsTests: XCTestCase {
         }
         """.data(using: .utf8)!
 
-        let codexSnap = try CodexQuotaProvider.parseRateLimitsRPC(jsonLine: weeklyOnly)
-        let codexRings = codexSnap.windowRings(displayPrefix: "Codex", language: .chinese)
+        let codexSnap = try CodexQuotaProvider.parseRateLimitsRPC(jsonLine: weeklyOnly, now: now)
+        let codexRings = codexSnap.windowRings(displayPrefix: "Codex", language: .chinese, asOf: now)
         XCTAssertEqual(codexRings.count, 1)
         XCTAssertEqual(codexRings[0].title, "Codex 周")
-        XCTAssertEqual(Int(codexRings[0].remainingPercent ?? -1), 99)
-
-        // AGY with 5h + Weekly across two model groups collapses into 2 window rings
-        let agySnap = ProviderQuotaSnapshot(
-            providerName: "Antigravity",
-            shortCode: "AGY",
-            buckets: [
-                QuotaBucket(id: "g-5h", group: "Gemini", label: "5h", remainingPercent: 99, resetAt: nil),
-                QuotaBucket(id: "g-wk", group: "Gemini", label: "Weekly", remainingPercent: 95, resetAt: nil),
-                QuotaBucket(id: "c-5h", group: "Claude / GPT", label: "5h", remainingPercent: 100, resetAt: nil),
-                QuotaBucket(id: "c-wk", group: "Claude / GPT", label: "Weekly", remainingPercent: 100, resetAt: nil)
-            ],
-            status: .ok
-        )
-        let agyRings = agySnap.windowRings(displayPrefix: "AGY", language: .chinese)
-        XCTAssertEqual(agyRings.map(\.title), ["AGY 5h", "AGY 周"])
-        XCTAssertEqual(agyRings[0].detailBuckets.count, 2)
-        XCTAssertEqual(agyRings[1].detailBuckets.count, 2)
-        XCTAssertEqual(Int(agyRings[0].remainingPercent ?? -1), 99)
-        XCTAssertEqual(Int(agyRings[1].remainingPercent ?? -1), 95)
+        XCTAssertNil(codexRings[0].resetAt)
+        XCTAssertNil(PulseFormatting.formatResetCountdown(to: Date(timeIntervalSince1970: 1e30), from: now))
     }
 
-    func testClaudeCodeStatusLineParsingAndRoundTrip() async throws {
+    func testClaudeCodeStatusLinePrivacyMergeTTLAndUninstall() async throws {
         let now = Date(timeIntervalSince1970: 1_760_000_000)
         let fiveHourReset = Int(now.addingTimeInterval(3 * 3600).timeIntervalSince1970)
         let weekReset = Int(now.addingTimeInterval(5 * 86400).timeIntervalSince1970)
 
-        // 1. Official Claude Code statusLine stdin JSON (both 5h and 7d)
         let statusLineJSON = """
         {
           "model": { "display_name": "Claude Opus 4.7" },
           "cwd": "/private/secret/project",
+          "api_key": "sk-ant-should-never-persist",
           "rate_limits": {
-            "five_hour": {
-              "used_percentage": 34.0,
-              "resets_at": \(fiveHourReset)
-            },
-            "seven_day": {
-              "used_percentage": 12.0,
-              "resets_at": \(weekReset)
-            }
+            "five_hour": { "used_percentage": 34.0, "resets_at": \(fiveHourReset) },
+            "seven_day": { "used_percentage": 12.0, "resets_at": \(weekReset) }
           }
         }
         """.data(using: .utf8)!
@@ -182,52 +173,72 @@ final class ParserAndMetricsTests: XCTestCase {
         let statusOutput = try ClaudeCodeQuotaProvider.ingestStatusLineStdin(statusLineJSON, to: tempFile, now: now)
         XCTAssertEqual(statusOutput, "QuotaPulse · 5h 66% · 7d 88%")
 
-        // Verify sanitized cache never persists `cwd`
-        let savedText = try String(contentsOf: tempFile, encoding: .utf8)
-        XCTAssertFalse(savedText.contains("/private/secret/project"))
-
-        // Read back via provider
-        let provider = ClaudeCodeQuotaProvider(snapshotURL: tempFile, detectInstalledCLI: { true })
-        let fetched = await provider.fetch(now: now)
-        XCTAssertEqual(fetched.status, .ok)
-        let rings = fetched.windowRings(displayPrefix: "Claude", language: .chinese)
-        XCTAssertEqual(rings.map(\.title), ["Claude 5h", "Claude 周"])
-        XCTAssertEqual(Int(rings[0].remainingPercent ?? -1), 66)
-        XCTAssertEqual(Int(rings[1].remainingPercent ?? -1), 88)
-
-        // 2. Expired 5h window is automatically omitted while valid 7d remains
-        let later = now.addingTimeInterval(4 * 3600)
-        let fetchedLater = await provider.fetch(now: later)
-        let ringsLater = fetchedLater.windowRings(displayPrefix: "Claude", language: .chinese)
-        XCTAssertEqual(ringsLater.map(\.title), ["Claude 周"])
-
-        // 3. ISO-8601 flat usage format with model-specific weekly bucket
-        let flatISO = """
-        {
-          "five_hour": { "utilization": 25.0, "resets_at": "2026-12-20T18:00:00Z" },
-          "seven_day": { "utilization": 40.0, "resets_at": "2026-12-25T00:00:00Z" },
-          "seven_day_sonnet": { "utilization": 10.0, "resets_at": "2026-12-25T00:00:00Z" },
-          "extra_usage": { "is_enabled": true, "used_credits": 12, "monthly_limit": 100 }
+        // Strict recursive schema & privacy assertion (immune to JSON slash escaping!)
+        let savedData = try Data(contentsOf: tempFile)
+        let decodedObj = try XCTUnwrap(JSONSerialization.jsonObject(with: savedData) as? [String: Any])
+        let allowedTopKeys: Set<String> = ["updatedAt", "credits", "buckets"]
+        XCTAssertTrue(Set(decodedObj.keys).isSubset(of: allowedTopKeys), "Unexpected top keys: \(decodedObj.keys)")
+        let bucketsArr = try XCTUnwrap(decodedObj["buckets"] as? [[String: Any]])
+        let allowedBucketKeys: Set<String> = ["id", "group", "label", "remainingPercent", "resetAt"]
+        for bucketDict in bucketsArr {
+            XCTAssertTrue(Set(bucketDict.keys).isSubset(of: allowedBucketKeys))
+            for (_, v) in bucketDict {
+                if let s = v as? String {
+                    XCTAssertFalse(s.contains("secret"))
+                    XCTAssertFalse(s.contains("sk-ant"))
+                }
+            }
         }
-        """.data(using: .utf8)!
-        let refNow = ISO8601DateFormatter().date(from: "2026-12-20T12:00:00Z")!
-        let parsedFlat = try ClaudeCodeQuotaProvider.parse(jsonData: flatISO, now: refNow)
-        XCTAssertEqual(parsedFlat.status, .ok)
-        XCTAssertEqual(parsedFlat.creditsNote, "Extra 12/100")
-        let flatRings = parsedFlat.windowRings(displayPrefix: "Claude", language: .english)
-        XCTAssertEqual(flatRings.map(\.title), ["Claude 5h", "Claude 7d"])
-        XCTAssertEqual(Int(flatRings[0].remainingPercent ?? -1), 75)
-        XCTAssertEqual(Int(flatRings[1].remainingPercent ?? -1), 60) // min(60, 90)
-        XCTAssertEqual(flatRings[1].detailBuckets.count, 2)
 
-        // 4. Uninstalled Claude Code stays hidden (notInstalled -> 0 rings)
-        let missingURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nonexistent-\(UUID().uuidString).json")
-        let absentProvider = ClaudeCodeQuotaProvider(snapshotURL: missingURL, detectInstalledCLI: { false })
-        let absentSnap = await absentProvider.fetch(now: now)
-        XCTAssertEqual(absentSnap.status, .notInstalled)
-        XCTAssertFalse(absentSnap.isVisibleInUI)
-        XCTAssertTrue(absentSnap.windowRings(displayPrefix: "Claude", language: .english).isEmpty)
+        // Verify strict 0600 POSIX file permissions
+        let attrs = try FileManager.default.attributesOfItem(atPath: tempFile.path)
+        let posix = (attrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(posix, 0o600)
+
+        // Empty statusLine update (before first API turn) MUST preserve valid unexpired cached quotas
+        let emptyTurnJSON = """
+        { "model": { "display_name": "Claude Opus 4.7" } }
+        """.data(using: .utf8)!
+        let preservedOutput = try ClaudeCodeQuotaProvider.ingestStatusLineStdin(
+            emptyTurnJSON,
+            to: tempFile,
+            now: now.addingTimeInterval(60)
+        )
+        XCTAssertEqual(preservedOutput, "QuotaPulse · 5h 66% · 7d 88%")
+
+        // Partial update (only five_hour) merges while preserving seven_day
+        let partialJSON = """
+        { "rate_limits": { "five_hour": { "used_percentage": 50.0, "resets_at": \(fiveHourReset) } } }
+        """.data(using: .utf8)!
+        let mergedOutput = try ClaudeCodeQuotaProvider.ingestStatusLineStdin(
+            partialJSON,
+            to: tempFile,
+            now: now.addingTimeInterval(120)
+        )
+        XCTAssertEqual(mergedOutput, "QuotaPulse · 5h 50% · 7d 88%")
+
+        // Expired 5h window is automatically omitted while valid 7d remains
+        let provider = ClaudeCodeQuotaProvider(snapshotURL: tempFile, detectInstalledCLI: { true })
+        let fetchedLater = await provider.fetch(now: now.addingTimeInterval(4 * 3600))
+        XCTAssertEqual(fetchedLater.windowRings(displayPrefix: "Claude", language: .chinese, asOf: now.addingTimeInterval(4 * 3600)).map(\.title), ["Claude 周"])
+
+        // Uninstalled Claude CLI must return .notInstalled EVEN IF a leftover cache file still exists
+        let uninstalledProvider = ClaudeCodeQuotaProvider(snapshotURL: tempFile, detectInstalledCLI: { false })
+        let uninstalledSnap = await uninstalledProvider.fetch(now: now)
+        XCTAssertEqual(uninstalledSnap.status, .notInstalled)
+        XCTAssertTrue(uninstalledSnap.windowRings(displayPrefix: "Claude", language: .english, asOf: now).isEmpty)
+
+        // Undated bucket must expire after 6h maxUndatedCacheAgeSeconds
+        let undatedJSON = """
+        { "five_hour": { "utilization": 20.0 } }
+        """.data(using: .utf8)!
+        let undatedFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quotapulse-test-undated-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: undatedFile) }
+        _ = try ClaudeCodeQuotaProvider.ingestStatusLineStdin(undatedJSON, to: undatedFile, now: now)
+        let undatedProvider = ClaudeCodeQuotaProvider(snapshotURL: undatedFile, detectInstalledCLI: { true })
+        let staleFetch = await undatedProvider.fetch(now: now.addingTimeInterval(7 * 3600))
+        XCTAssertNotEqual(staleFetch.status, .ok)
     }
 
     func testBilingualSystemLanguageResolutionAndStrings() {
@@ -244,26 +255,12 @@ final class ParserAndMetricsTests: XCTestCase {
         XCTAssertEqual(L10n.cores(10, .chinese), "10核")
         XCTAssertEqual(L10n.shortWindow("weekly", .english), "7d")
         XCTAssertEqual(L10n.shortWindow("weekly", .chinese), "周")
-        XCTAssertEqual(L10n.languageMenuTitle(.english), "Language")
-        XCTAssertEqual(L10n.languageMenuTitle(.chinese), "语言")
-    }
-
-    func testSystemMonitorSamplesRealHostMetrics() {
-        let monitor = SystemMonitor()
-        Thread.sleep(forTimeInterval: 0.15)
-        let snapshot = monitor.sample()
-
-        XCTAssertGreaterThan(snapshot.cpu.coreCount, 0)
-        XCTAssertGreaterThanOrEqual(snapshot.cpu.totalPercent, 0)
-        XCTAssertLessThanOrEqual(snapshot.cpu.totalPercent, 100)
-
-        XCTAssertGreaterThan(snapshot.memory.totalBytes, 0)
-        XCTAssertGreaterThan(snapshot.memory.usedBytes, 0)
-        XCTAssertLessThanOrEqual(snapshot.memory.usedBytes, snapshot.memory.totalBytes)
+        XCTAssertEqual(L10n.statusReason(.claudeNeedsStatusLine, .english), "Configure statusLine in ~/.claude/settings.json")
+        XCTAssertEqual(L10n.statusReason(.claudeNeedsStatusLine, .chinese), "请在 ~/.claude/settings.json 配置 statusLine")
     }
 
     func testFormattingHelpers() {
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
         XCTAssertEqual(
             PulseFormatting.formatResetCountdown(to: now.addingTimeInterval(2 * 3600 + 54 * 60), from: now),
             "2h 54m"

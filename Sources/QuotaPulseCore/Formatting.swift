@@ -1,6 +1,8 @@
 import Foundation
 
 public enum PulseFormatting {
+    private static let maxRepresentableDeltaSeconds: Double = 365.0 * 100.0 * 86_400.0
+
     /// Formats bytes as gigabytes with 1 decimal place (e.g. "18.4 GB").
     public static func formatGB(_ bytes: UInt64, compact: Bool = false) -> String {
         let gb = Double(bytes) / 1_073_741_824.0
@@ -24,16 +26,19 @@ public enum PulseFormatting {
     }
 
     /// Formats a future reset timestamp as a concise relative countdown (e.g. "2h 54m", "4d 18h").
+    /// Guards against non-finite or out-of-range dates so `Double` -> `Int` conversion can never trap.
     public static func formatResetCountdown(
         to date: Date?,
         from now: Date = Date(),
         language: ResolvedLanguage = .currentSystem()
     ) -> String? {
-        guard let date else { return nil }
-        let delta = Int(date.timeIntervalSince(now))
-        if delta <= 0 {
+        guard let date, TimestampGuard.validatedDate(date) != nil else { return nil }
+        let rawDelta = date.timeIntervalSince(now)
+        guard rawDelta.isFinite, rawDelta <= maxRepresentableDeltaSeconds else { return nil }
+        if rawDelta <= 0 {
             return L10n.resetSoon(language)
         }
+        let delta = Int(rawDelta)
         if delta < 60 {
             return "<1m"
         }
@@ -52,15 +57,18 @@ public enum PulseFormatting {
         return "\(minutes)m"
     }
 
-    /// Formats elapsed time since last update.
+    /// Formats elapsed time since last update safely without integer overflow traps.
     public static func formatAge(
         since date: Date?,
         now: Date = Date(),
         language: ResolvedLanguage = .currentSystem()
     ) -> String {
         guard let date, date != .distantPast else { return L10n.neverUpdated(language) }
-        let delta = max(0, Int(now.timeIntervalSince(date)))
-        if delta < 5 { return L10n.justNow(language) }
+        let rawDelta = now.timeIntervalSince(date)
+        guard rawDelta.isFinite else { return L10n.neverUpdated(language) }
+        if rawDelta < 5 { return L10n.justNow(language) }
+        let clamped = min(rawDelta, maxRepresentableDeltaSeconds)
+        let delta = Int(clamped)
         if delta < 60 { return L10n.secondsAgo(delta, language) }
         let mins = delta / 60
         if mins < 60 { return L10n.minutesAgo(mins, language) }
@@ -73,7 +81,8 @@ public enum PulseFormatting {
         providers: [ProviderQuotaSnapshot],
         style: MenuBarStyle,
         memoryUnit: MemoryDisplayUnit,
-        language: ResolvedLanguage = .currentSystem()
+        language: ResolvedLanguage = .currentSystem(),
+        asOf now: Date = Date()
     ) -> String {
         let cpuText = "\(Int(system.cpu.totalPercent.rounded()))%"
         let memText: String
@@ -86,7 +95,7 @@ public enum PulseFormatting {
 
         let visible = providers.filter(\.isVisibleInUI)
         let providerParts: [String] = visible.map { p in
-            let val = p.headlineRemainingPercent.map { "\($0)%" } ?? "--"
+            let val = p.headlineRemainingPercent(asOf: now).map { "\($0)%" } ?? "--"
             switch style {
             case .compact:
                 let initial = p.shortCode == "CDX" ? "X" : String(p.shortCode.prefix(1))

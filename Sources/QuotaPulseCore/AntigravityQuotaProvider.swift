@@ -1,15 +1,24 @@
 import Foundation
 
 public struct AntigravityQuotaProvider: Sendable {
-    public init() {}
+    private let resolveBinary: @Sendable () -> URL?
+    private let timeoutSeconds: TimeInterval
 
-    public func fetch() async -> ProviderQuotaSnapshot {
-        guard let agyURL = CLIResolver.resolveExecutable(named: "agy") else {
+    public init(
+        resolveBinary: @escaping @Sendable () -> URL? = { CLIResolver.resolveExecutable(named: "agy") },
+        timeoutSeconds: TimeInterval = 15
+    ) {
+        self.resolveBinary = resolveBinary
+        self.timeoutSeconds = timeoutSeconds
+    }
+
+    public func fetch(now: Date = Date()) async -> ProviderQuotaSnapshot {
+        guard let agyURL = resolveBinary() else {
             return ProviderQuotaSnapshot(
                 providerName: "Antigravity",
                 shortCode: "AGY",
                 status: .notInstalled,
-                updatedAt: Date()
+                updatedAt: now
             )
         }
 
@@ -18,27 +27,31 @@ public struct AntigravityQuotaProvider: Sendable {
                 executable: agyURL,
                 arguments: ["usage", "--json"],
                 toolName: "agy",
-                timeoutSeconds: 15
+                timeoutSeconds: timeoutSeconds
             )
 
             guard result.exitCode == 0 else {
-                let errText = String(data: result.stderr, encoding: .utf8)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let compactErr = errText.split(separator: "\n").first.map(String.init) ?? ""
                 return ProviderQuotaSnapshot(
                     providerName: "Antigravity",
                     shortCode: "AGY",
-                    status: .error(compactErr.isEmpty ? L10n.cliNonZero("agy", code: result.exitCode, detail: "", .currentSystem()) : compactErr),
+                    status: .error(.cliFailed(tool: "agy", code: result.exitCode)),
                     updatedAt: Date()
                 )
             }
 
             return try Self.parse(jsonData: result.stdout, now: Date())
+        } catch let cliError as CLIExecutionError {
+            return ProviderQuotaSnapshot(
+                providerName: "Antigravity",
+                shortCode: "AGY",
+                status: .error(cliError.statusReason),
+                updatedAt: Date()
+            )
         } catch {
             return ProviderQuotaSnapshot(
                 providerName: "Antigravity",
                 shortCode: "AGY",
-                status: .error(error.localizedDescription),
+                status: .error(.agyParseFailed),
                 updatedAt: Date()
             )
         }
@@ -87,20 +100,20 @@ public struct AntigravityQuotaProvider: Sendable {
             return ProviderQuotaSnapshot(
                 providerName: "Antigravity",
                 shortCode: "AGY",
-                status: .error(L10n.agyParseError(.currentSystem())),
+                status: .error(.agyParseFailed),
                 updatedAt: now
             )
         }
 
         var buckets: [QuotaBucket] = []
 
-        for group in groups {
+        for (groupIdx, group) in groups.enumerated() {
             let groupTitle = shortGroupName(group.name)
-            for raw in (group.buckets ?? []) {
-                guard let fraction = raw.remainingFraction else { continue }
-                let id = raw.id ?? "\(groupTitle)-\(raw.window ?? raw.name ?? UUID().uuidString)"
+            for (bucketIdx, raw) in (group.buckets ?? []).enumerated() {
+                guard let fraction = raw.remainingFraction, fraction.isFinite else { continue }
+                let id = raw.id ?? "\(groupTitle)-\(groupIdx)-\(raw.window ?? String(bucketIdx))"
                 let windowLabel = formatWindowLabel(window: raw.window, fallbackName: raw.name)
-                let resetDate = raw.resetTime.flatMap(parseISO8601)
+                let resetDate = raw.resetTime.flatMap(parseISO8601).flatMap(TimestampGuard.validatedDate)
                 buckets.append(
                     QuotaBucket(
                         id: id,
@@ -113,14 +126,14 @@ public struct AntigravityQuotaProvider: Sendable {
             }
         }
 
-        // Order: 5h first inside each group, then weekly, preserving group order
         let sortedBuckets = sortBuckets(buckets)
+        let activeCount = sortedBuckets.filter { !$0.isExpired(asOf: now) }.count
 
         return ProviderQuotaSnapshot(
             providerName: "Antigravity",
             shortCode: "AGY",
             buckets: sortedBuckets,
-            status: sortedBuckets.isEmpty ? .unavailable(L10n.agyNoGroups(.currentSystem())) : .ok,
+            status: activeCount == 0 ? .unavailable(.agyNoActiveGroups) : .ok,
             updatedAt: now
         )
     }
@@ -153,7 +166,6 @@ public struct AntigravityQuotaProvider: Sendable {
     }
 
     private static func sortBuckets(_ buckets: [QuotaBucket]) -> [QuotaBucket] {
-        // Keep group appearance order; within each group place 5h before Weekly
         var groupOrder: [String] = []
         for b in buckets where !groupOrder.contains(b.group) {
             groupOrder.append(b.group)

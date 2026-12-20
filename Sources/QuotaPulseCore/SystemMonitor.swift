@@ -2,28 +2,36 @@ import Darwin
 import Foundation
 
 /// High-performance, allocation-minimal macOS CPU & Memory monitor using Mach kernel C APIs directly.
-/// Zero subprocess spawning (never runs `top` or `ps`).
+/// Acquires one Mach host port send-right for the lifetime of the monitor and releases it cleanly in `deinit`.
 public final class SystemMonitor: @unchecked Sendable {
     private let lock = NSLock()
+    private let hostPort: host_t
     private var previousTicks: (user: UInt64, system: UInt64, nice: UInt64, idle: UInt64)?
     private let totalPhysicalMemory: UInt64
     private let pageSize: UInt64
     private let coreCount: Int
 
     public init() {
+        self.hostPort = mach_host_self()
         self.totalPhysicalMemory = ProcessInfo.processInfo.physicalMemory
         self.coreCount = ProcessInfo.processInfo.processorCount
 
         var vmPageSize: vm_size_t = 0
-        if host_page_size(mach_host_self(), &vmPageSize) == KERN_SUCCESS, vmPageSize > 0 {
+        if host_page_size(self.hostPort, &vmPageSize) == KERN_SUCCESS, vmPageSize > 0 {
             self.pageSize = UInt64(vmPageSize)
         } else {
             self.pageSize = 16384 // Apple Silicon default fallback
         }
 
-        // Prime CPU tick baseline so the first sample already has a valid delta if desired
-        _ = readRawCPUTicks().map { ticks in
-            self.previousTicks = ticks
+        // Prime CPU tick baseline under lock
+        lock.lock()
+        self.previousTicks = readRawCPUTicksLocked()
+        lock.unlock()
+    }
+
+    deinit {
+        if hostPort != MACH_PORT_NULL {
+            mach_port_deallocate(mach_task_self_, hostPort)
         }
     }
 
@@ -33,28 +41,20 @@ public final class SystemMonitor: @unchecked Sendable {
         return SystemSnapshot(cpu: cpu, memory: memory, timestamp: Date())
     }
 
-    // MARK: - CPU (Mach host_processor_info)
+    // MARK: - CPU (Mach host_processor_info, serialized tick capture + baseline update)
 
     private func sampleCPU() -> CPUMetrics {
         let loads = readLoadAverages()
-        guard let current = readRawCPUTicks() else {
-            return CPUMetrics(
-                totalPercent: 0,
-                userPercent: 0,
-                systemPercent: 0,
-                idlePercent: 100,
-                coreCount: coreCount,
-                loadAvg1m: loads.0,
-                loadAvg5m: loads.1
-            )
-        }
 
         lock.lock()
+        let current = readRawCPUTicksLocked()
         let prev = previousTicks
-        previousTicks = current
+        if let current {
+            previousTicks = current
+        }
         lock.unlock()
 
-        guard let prev else {
+        guard let current, let prev else {
             return CPUMetrics(
                 totalPercent: 0,
                 userPercent: 0,
@@ -101,13 +101,13 @@ public final class SystemMonitor: @unchecked Sendable {
         )
     }
 
-    private func readRawCPUTicks() -> (user: UInt64, system: UInt64, nice: UInt64, idle: UInt64)? {
+    private func readRawCPUTicksLocked() -> (user: UInt64, system: UInt64, nice: UInt64, idle: UInt64)? {
         var numCPUs: natural_t = 0
         var cpuInfo: processor_info_array_t?
         var numCPUInfo: mach_msg_type_number_t = 0
 
         let result = host_processor_info(
-            mach_host_self(),
+            hostPort,
             PROCESSOR_CPU_LOAD_INFO,
             &numCPUs,
             &cpuInfo,
@@ -157,7 +157,7 @@ public final class SystemMonitor: @unchecked Sendable {
 
         let kr = withUnsafeMutablePointer(to: &vmStats) { ptr in
             ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, intPtr, &count)
+                host_statistics64(hostPort, HOST_VM_INFO64, intPtr, &count)
             }
         }
 
@@ -165,11 +165,6 @@ public final class SystemMonitor: @unchecked Sendable {
             return .empty
         }
 
-        // Matches macOS Activity Monitor calculation:
-        // App Memory = (internal - purgeable) * pageSize
-        // Wired      = wire_count * pageSize
-        // Compressed = compressor_page_count * pageSize
-        // Memory Used = App + Wired + Compressed
         let internalPages = UInt64(vmStats.internal_page_count)
         let purgeablePages = UInt64(vmStats.purgeable_count)
         let appPages = internalPages > purgeablePages ? (internalPages - purgeablePages) : 0

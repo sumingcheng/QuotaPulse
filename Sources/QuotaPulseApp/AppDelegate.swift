@@ -1,6 +1,7 @@
 import AppKit
 import QuartzCore
 import QuotaPulseCore
+import ServiceManagement
 import SwiftUI
 
 @MainActor
@@ -161,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func showContextMenu(anchor button: NSStatusBarButton) {
         popover?.performClose(nil)
         guard let store else { return }
+        store.syncLaunchAtLoginState()
         let lang = store.resolvedLanguage
 
         let menu = NSMenu()
@@ -221,13 +223,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         langParent.submenu = langSubmenu
         menu.addItem(langParent)
 
+        let loginTitle: String = (store.launchAtLoginStatus == .requiresApproval)
+            ? L10n.launchAtLoginApprovalTitle(lang)
+            : L10n.launchAtLoginTitle(lang)
         let loginItem = NSMenuItem(
-            title: L10n.launchAtLoginTitle(lang),
+            title: loginTitle,
             action: #selector(menuToggleLaunchAtLogin),
             keyEquivalent: ""
         )
         loginItem.target = self
-        loginItem.state = store.launchAtLogin ? .on : .off
+        switch store.launchAtLoginStatus {
+        case .enabled:
+            loginItem.state = .on
+        case .requiresApproval:
+            loginItem.state = .mixed
+        default:
+            loginItem.state = .off
+        }
         menu.addItem(loginItem)
 
         menu.addItem(.separator())
@@ -263,7 +275,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func menuToggleLaunchAtLogin() {
         guard let store else { return }
-        store.setLaunchAtLogin(!store.launchAtLogin)
+        let lang = store.resolvedLanguage
+        if !store.toggleLaunchAtLogin() {
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = L10n.launchAtLoginErrorAlertTitle(lang)
+            alert.informativeText = L10n.launchAtLoginErrorAlertBody(lang)
+            alert.addButton(withTitle: L10n.openLoginItemsTitle(lang))
+            alert.addButton(withTitle: L10n.okButtonTitle(lang))
+            NSApp.activate(ignoringOtherApps: true)
+            if alert.runModal() == .alertFirstButtonReturn {
+                SMAppService.openSystemSettingsLoginItems()
+            }
+        }
     }
 
     @objc private func menuQuit() {

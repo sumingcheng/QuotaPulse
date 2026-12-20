@@ -109,6 +109,73 @@ public enum L10n {
         lang == .chinese ? "正在读取本地 \(shortCode) 额度…" : "Fetching local \(shortCode) quota…"
     }
 
+    public static func creditsLabel(_ credits: QuotaCredits, _ lang: ResolvedLanguage) -> String {
+        switch credits {
+        case .unlimited:
+            return lang == .chinese ? "额外额度: 无限" : "Credits: Unlimited"
+        case .balance(let bal):
+            return lang == .chinese ? "额外余额: \(bal)" : "Credits: \(bal)"
+        case .extraUsage(let used, let limit):
+            if let used, let limit, limit > 0 {
+                return lang == .chinese
+                    ? String(format: "超额用量 %.0f/%.0f", used, limit)
+                    : String(format: "Extra %.0f/%.0f", used, limit)
+            }
+            return lang == .chinese ? "已开启超额用量" : "Extra Usage On"
+        }
+    }
+
+    public static func statusReason(_ reason: QuotaStatusReason, _ lang: ResolvedLanguage) -> String {
+        switch reason {
+        case .claudeNeedsStatusLine:
+            return lang == .chinese
+                ? "请在 ~/.claude/settings.json 配置 statusLine"
+                : "Configure statusLine in ~/.claude/settings.json"
+        case .claudeWaitingForSession:
+            return lang == .chinese
+                ? "等待下一次 Claude Code 对话同步额度"
+                : "Waiting for next Claude Code session"
+        case .claudeCacheCorrupt:
+            return lang == .chinese ? "Claude 额度缓存解析失败" : "Failed to parse Claude cache"
+        case .claudeNoRateLimits:
+            return lang == .chinese ? "当前会话暂无额度字段" : "No rate limits in session yet"
+        case .agyParseFailed:
+            return lang == .chinese ? "未能解析 agy 额度字段" : "Unable to parse agy usage"
+        case .agyNoActiveGroups:
+            return lang == .chinese ? "暂无可用额度分组" : "No active quota groups"
+        case .codexEmptyResponse:
+            return lang == .chinese ? "Codex 返回结果为空" : "Empty response from Codex"
+        case .codexNotSignedIn:
+            return lang == .chinese ? "未登录或无限额数据" : "Not signed in or no quota data"
+        case .cliTimedOut(let tool):
+            return lang == .chinese ? "\(tool) 查询超时" : "\(tool) timed out"
+        case .cliNotFound(let tool):
+            return lang == .chinese ? "\(tool) 未安装" : "\(tool) not installed"
+        case .cliFailed(let tool, let code):
+            return lang == .chinese ? "\(tool) 返回错误码 \(code)" : "\(tool) exited with code \(code)"
+        case .cliLaunchFailed(let tool):
+            return lang == .chinese ? "无法启动 \(tool)" : "Unable to launch \(tool)"
+        case .cliOutputLimitExceeded(let tool):
+            return lang == .chinese ? "\(tool) 输出超出限制" : "\(tool) output exceeded limit"
+        case .cliIncompleteOutput(let tool):
+            return lang == .chinese ? "\(tool) 响应不完整" : "\(tool) returned incomplete output"
+        case .cliBrokenPipe(let tool):
+            return lang == .chinese ? "\(tool) 管道意外断开" : "\(tool) pipe closed unexpectedly"
+        case .rpcInitFailed(let code):
+            if let code {
+                return lang == .chinese ? "Codex 初始化失败 (\(code))" : "Codex init failed (\(code))"
+            }
+            return lang == .chinese ? "Codex 初始化失败" : "Codex init failed"
+        case .rpcError(let code):
+            if let code {
+                return lang == .chinese ? "Codex RPC 错误 (\(code))" : "Codex RPC error (\(code))"
+            }
+            return lang == .chinese ? "Codex RPC 错误" : "Codex RPC error"
+        case .cancelled:
+            return lang == .chinese ? "已取消" : "Cancelled"
+        }
+    }
+
     public static func pressureLabel(_ pressure: MemoryPressureLevel, _ lang: ResolvedLanguage) -> String {
         switch (pressure, lang) {
         case (.normal, .chinese): return "正常"
@@ -198,64 +265,29 @@ public enum L10n {
         lang == .chinese ? "开机自动启动" : "Launch at Login"
     }
 
+    public static func launchAtLoginApprovalTitle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "开机自启（需系统设置批准）" : "Launch at Login (Approval Required)"
+    }
+
+    public static func launchAtLoginErrorAlertTitle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "无法切换开机自启" : "Unable to Update Launch at Login"
+    }
+
+    public static func launchAtLoginErrorAlertBody(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese
+            ? "请确保 QuotaPulse 安装在 /Applications 目录，或在「系统设置 → 通用 → 登录项」中允许自启动。"
+            : "Make sure QuotaPulse is installed in /Applications, or approve it in System Settings → General → Login Items."
+    }
+
+    public static func openLoginItemsTitle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "打开登录项设置" : "Open Login Items"
+    }
+
+    public static func okButtonTitle(_ lang: ResolvedLanguage) -> String {
+        lang == .chinese ? "好" : "OK"
+    }
+
     public static func quitTitle(_ lang: ResolvedLanguage) -> String {
         lang == .chinese ? "退出" : "Quit"
-    }
-
-    // MARK: - Provider & CLI Messages
-
-    public static func claudeSetupHint(_ lang: ResolvedLanguage) -> String {
-        lang == .chinese
-            ? "请在 ~/.claude/settings.json 配置 statusLine"
-            : "Configure statusLine in ~/.claude/settings.json"
-    }
-
-    public static func claudeWaitingSession(_ lang: ResolvedLanguage) -> String {
-        lang == .chinese
-            ? "等待下一次 Claude Code 对话同步额度"
-            : "Waiting for next Claude Code session"
-    }
-
-    public static func claudeParseError(_ lang: ResolvedLanguage) -> String {
-        lang == .chinese ? "额度缓存解析失败" : "Failed to parse Claude cache"
-    }
-
-    public static func claudeNoRateLimits(_ lang: ResolvedLanguage) -> String {
-        lang == .chinese ? "当前会话暂无额度字段" : "No rate limits in session yet"
-    }
-
-    public static func agyParseError(_ lang: ResolvedLanguage) -> String {
-        lang == .chinese ? "未能解析 agy 额度字段" : "Unable to parse agy usage"
-    }
-
-    public static func agyNoGroups(_ lang: ResolvedLanguage) -> String {
-        lang == .chinese ? "暂无可用额度分组" : "No active quota groups"
-    }
-
-    public static func codexEmptyResult(_ lang: ResolvedLanguage) -> String {
-        lang == .chinese ? "Codex 返回结果为空" : "Empty response from Codex"
-    }
-
-    public static func codexUnavailable(_ lang: ResolvedLanguage) -> String {
-        lang == .chinese ? "未登录或无限额数据" : "Not signed in or no quota data"
-    }
-
-    public static func cliTimeout(_ tool: String, _ lang: ResolvedLanguage) -> String {
-        lang == .chinese ? "\(tool) 查询超时" : "\(tool) timed out"
-    }
-
-    public static func cliNotFound(_ tool: String, _ lang: ResolvedLanguage) -> String {
-        lang == .chinese ? "\(tool) 未安装" : "\(tool) not installed"
-    }
-
-    public static func cliNonZero(_ tool: String, code: Int32, detail: String, _ lang: ResolvedLanguage) -> String {
-        if detail.isEmpty {
-            return lang == .chinese ? "\(tool) 返回错误码 \(code)" : "\(tool) exited with code \(code)"
-        }
-        return lang == .chinese ? "\(tool) 失败 (\(code)): \(detail)" : "\(tool) failed (\(code)): \(detail)"
-    }
-
-    public static func cliLaunchFailed(_ tool: String, reason: String, _ lang: ResolvedLanguage) -> String {
-        lang == .chinese ? "无法启动 \(tool): \(reason)" : "Unable to launch \(tool): \(reason)"
     }
 }

@@ -16,8 +16,7 @@ final class MonitorStore: ObservableObject {
     @Published private(set) var isRefreshingQuotas: Bool = false
     @Published private(set) var cpuHistory: [Double] = []
     @Published private(set) var memoryHistory: [Double] = []
-    @Published var launchAtLogin: Bool = false
-    @Published var launchAtLoginError: String?
+    @Published private(set) var launchAtLoginStatus: SMAppService.Status = .notRegistered
 
     @Published var menuBarStyle: MenuBarStyle {
         didSet {
@@ -78,6 +77,8 @@ final class MonitorStore: ObservableObject {
 
     private var systemTimer: DispatchSourceTimer?
     private var quotaTimer: DispatchSourceTimer?
+    private var refreshTask: Task<Void, Never>?
+    private var lastQuotaPollCompleted: ContinuousClock.Instant?
     private var isPopoverOpen: Bool = false
     private let samplerQueue = DispatchQueue(label: "io.github.sumingcheng.quotapulse.sampler", qos: .utility)
 
@@ -122,45 +123,52 @@ final class MonitorStore: ObservableObject {
         rescheduleQuotaTimer()
     }
 
-    func setPopoverOpen(_ open: Bool) {
-        isPopoverOpen = open
-        rescheduleSystemTimer()
-        if open {
-            sampleSystemAsync()
-            // Silently refresh quotas every time the user opens the popover (5s debounce prevents double-click spam)
-            refreshQuotasIfStale(maxAge: 5)
-        }
-    }
-
     func stop() {
         systemTimer?.cancel()
         systemTimer = nil
         quotaTimer?.cancel()
         quotaTimer = nil
+        refreshTask?.cancel()
+        refreshTask = nil
+    }
+
+    func setPopoverOpen(_ open: Bool) {
+        isPopoverOpen = open
+        rescheduleSystemTimer()
+        if open {
+            sampleSystemAsync()
+            // Monotonic 5-second debounce independent of Claude's underlying session timestamp
+            refreshQuotasIfStale(minInterval: .seconds(5))
+        }
     }
 
     func handleSystemWake() {
         sampleSystemAsync()
-        refreshQuotasIfStale(maxAge: 60)
+        refreshQuotasIfStale(minInterval: .seconds(60))
     }
 
     var visibleQuotaProviders: [ProviderQuotaSnapshot] {
         [agy, codex, claude].filter(\.isVisibleInUI)
     }
 
-    func refreshQuotasIfStale(maxAge: TimeInterval = 45) {
+    func refreshQuotasIfStale(minInterval: Duration = .seconds(45)) {
         let now = Date()
-        let active = [agy, codex, claude].filter { $0.status != .notInstalled }
-        if active.isEmpty {
+        // If any currently displayed bucket just crossed its reset boundary, refresh immediately.
+        let anyExpired = [agy, codex, claude].contains { snap in
+            snap.status == .ok && snap.buckets.contains { $0.isExpired(asOf: now) }
+        }
+        if anyExpired {
             refreshQuotasNow()
             return
         }
-        let anyStale = active.contains { snap in
-            snap.updatedAt.map { now.timeIntervalSince($0) > maxAge } ?? true
+
+        if let lastPoll = lastQuotaPollCompleted {
+            let elapsed = lastPoll.duration(to: ContinuousClock.now)
+            if elapsed < minInterval {
+                return
+            }
         }
-        if anyStale {
-            refreshQuotasNow()
-        }
+        refreshQuotasNow()
     }
 
     func refreshQuotasNow() {
@@ -179,41 +187,66 @@ final class MonitorStore: ObservableObject {
         let codexProv = self.codexProvider
         let claudeProv = self.claudeProvider
 
-        Task.detached(priority: .utility) {
+        refreshTask?.cancel()
+        refreshTask = Task.detached(priority: .utility) { [weak self] in
             async let agyResult = agyProv.fetch()
             async let codexResult = codexProv.fetch()
             async let claudeResult = claudeProv.fetch()
             let (newAgy, newCodex, newClaude) = await (agyResult, codexResult, claudeResult)
+
+            guard !Task.isCancelled else { return }
 
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.agy = newAgy
                 self.codex = newCodex
                 self.claude = newClaude
+                self.lastQuotaPollCompleted = ContinuousClock.now
                 self.isRefreshingQuotas = false
+                self.refreshTask = nil
                 self.notifyStatusBar()
             }
         }
     }
 
-    func setLaunchAtLogin(_ enabled: Bool) {
-        launchAtLoginError = nil
-        do {
-            if enabled {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
-            syncLaunchAtLoginState()
-        } catch {
-            launchAtLoginError = "仅从 /Applications 运行时支持开机自启"
-            syncLaunchAtLoginState()
-        }
+    func syncLaunchAtLoginState() {
+        launchAtLoginStatus = SMAppService.mainApp.status
     }
 
-    func syncLaunchAtLoginState() {
-        let status = SMAppService.mainApp.status
-        launchAtLogin = (status == .enabled)
+    /// Toggles Launch at Login and returns `true` on success, `false` if macOS rejected registration.
+    /// If the service requires user approval in System Settings, opens Login Items directly.
+    @discardableResult
+    func toggleLaunchAtLogin() -> Bool {
+        syncLaunchAtLoginState()
+        switch launchAtLoginStatus {
+        case .requiresApproval:
+            SMAppService.openSystemSettingsLoginItems()
+            return true
+        case .enabled:
+            do {
+                try SMAppService.mainApp.unregister()
+                syncLaunchAtLoginState()
+                return true
+            } catch {
+                syncLaunchAtLoginState()
+                return false
+            }
+        case .notRegistered, .notFound:
+            do {
+                try SMAppService.mainApp.register()
+                syncLaunchAtLoginState()
+                if launchAtLoginStatus == .requiresApproval {
+                    SMAppService.openSystemSettingsLoginItems()
+                }
+                return true
+            } catch {
+                syncLaunchAtLoginState()
+                return false
+            }
+        @unknown default:
+            syncLaunchAtLoginState()
+            return false
+        }
     }
 
     var lastQuotaUpdate: Date? {
@@ -236,13 +269,44 @@ final class MonitorStore: ObservableObject {
         self.memoryHistory = memoryHistory
     }
 
+    // MARK: - Nonisolated Background Timer Factory (Zero Swift 6 @MainActor Executor Assertions)
+
+    /// Creates a `DispatchSourceTimer` outside `@MainActor` isolation so its event handler closure
+    /// NEVER inherits main-actor executor assertions when dispatched on background queues.
+    nonisolated static func makeBackgroundTimer(
+        queue: DispatchQueue,
+        intervalSeconds: Int,
+        leeway: DispatchTimeInterval,
+        handler: @escaping @Sendable () -> Void
+    ) -> DispatchSourceTimer {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(
+            deadline: .now() + .seconds(intervalSeconds),
+            repeating: .seconds(intervalSeconds),
+            leeway: leeway
+        )
+        timer.setEventHandler(handler: handler)
+        timer.resume()
+        return timer
+    }
+
     private func sampleSystemAsync() {
-        samplerQueue.async { [weak self] in
-            guard let self else { return }
-            let snapshot = self.systemMonitor.sample()
+        let monitor = self.systemMonitor
+        let queue = self.samplerQueue
+        Self.dispatchSample(on: queue, monitor: monitor) { [weak self] snapshot in
             Task { @MainActor [weak self] in
                 self?.applySystemSnapshot(snapshot)
             }
+        }
+    }
+
+    private nonisolated static func dispatchSample(
+        on queue: DispatchQueue,
+        monitor: SystemMonitor,
+        completion: @escaping @Sendable (SystemSnapshot) -> Void
+    ) {
+        queue.async {
+            completion(monitor.sample())
         }
     }
 
@@ -265,41 +329,36 @@ final class MonitorStore: ObservableObject {
     private func rescheduleSystemTimer() {
         systemTimer?.cancel()
 
-        // High-frequency 2s sampling only when popover is visible or numbers are rendered in the menu bar.
-        // When icon-only and closed, drop to 15s ultra-low-power background sampling for alert-dot detection.
         let needsLiveRate = isPopoverOpen || (menuBarStyle != .icon)
         let intervalSeconds = needsLiveRate ? 2 : 15
         let leeway: DispatchTimeInterval = needsLiveRate ? .milliseconds(500) : .seconds(3)
+        let monitor = self.systemMonitor
 
-        let timer = DispatchSource.makeTimerSource(queue: samplerQueue)
-        timer.schedule(deadline: .now() + .seconds(intervalSeconds), repeating: .seconds(intervalSeconds), leeway: leeway)
-        timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            let snapshot = self.systemMonitor.sample()
+        systemTimer = Self.makeBackgroundTimer(
+            queue: samplerQueue,
+            intervalSeconds: intervalSeconds,
+            leeway: leeway
+        ) { [weak self] in
+            let snapshot = monitor.sample()
             Task { @MainActor [weak self] in
                 self?.applySystemSnapshot(snapshot)
             }
         }
-        timer.resume()
-        self.systemTimer = timer
     }
 
     private func rescheduleQuotaTimer() {
         quotaTimer?.cancel()
         let seconds = quotaInterval.rawValue
-        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
-        timer.schedule(
-            deadline: .now() + .seconds(seconds),
-            repeating: .seconds(seconds),
+
+        quotaTimer = Self.makeBackgroundTimer(
+            queue: DispatchQueue.global(qos: .utility),
+            intervalSeconds: seconds,
             leeway: .seconds(15)
-        )
-        timer.setEventHandler { [weak self] in
+        ) { [weak self] in
             Task { @MainActor [weak self] in
                 self?.refreshQuotasNow()
             }
         }
-        timer.resume()
-        self.quotaTimer = timer
     }
 
     private func notifyStatusBar() {

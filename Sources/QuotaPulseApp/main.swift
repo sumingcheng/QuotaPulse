@@ -52,11 +52,23 @@ if CommandLine.arguments.contains("--probe") {
             sys.memory.pressure.label
         ))
 
+        let now = Date()
         for snap in providers {
             let planText = snap.planBadge.map { " plan: \($0)" } ?? ""
-            print("\(snap.providerName) status: \(snap.status)\(planText)")
-            for b in snap.buckets {
-                let reset = PulseFormatting.formatResetCountdown(to: b.resetAt) ?? "-"
+            let statusDesc: String
+            switch snap.status {
+            case .idle: statusDesc = "idle"
+            case .loading: statusDesc = "loading"
+            case .ok: statusDesc = "ok"
+            case .notInstalled: statusDesc = "notInstalled"
+            case .unavailable(let reason):
+                statusDesc = "unavailable(\(L10n.statusReason(reason, .english)))"
+            case .error(let reason):
+                statusDesc = "error(\(L10n.statusReason(reason, .english)))"
+            }
+            print("\(snap.providerName) status: \(statusDesc)\(planText)")
+            for b in snap.activeBuckets(asOf: now) {
+                let reset = PulseFormatting.formatResetCountdown(to: b.resetAt, from: now, language: .english) ?? "-"
                 print(String(format: "  - [%@] %@: %.0f%% (reset: %@)", b.group, b.label, b.remainingPercent, reset))
             }
         }
