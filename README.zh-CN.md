@@ -60,7 +60,7 @@
 
 ## 核心特性
 
-- **零干扰纯圆环小卡片（`296 × 111 pt`）**：无标题栏、无产品名、无设置/关闭按钮，左键点开即纯粹展示 4 枚 Apple 圆环（`CPU` / `内存` | `AGY` / `Codex`），轻点任意圆环平滑展开明细，全部设置与退出统一收进右键菜单。
+- **零干扰动态圆环小卡片**：无标题栏、无产品名、无按钮，左键点开即纯粹展示 `CPU` / `内存` | `AGY 5h` / `AGY 周` | `Codex 5h` / `Codex 周` 圆环仪表（无 5 小时维度限制的账号自动隐藏对应 5h 圆环），轻点任意圆环平滑展开对应周期明细，全部设置与退出统一收进右键菜单。
 - **Mach 内核直采系统指标（零子进程开销）**
   - **CPU**：直接调用 Darwin `host_processor_info` 计算内核 ticks 差值（总占用、用户态/系统态占比、核心数与 1m/5m 平均负载），绝不轮询 `top` / `ps`。
   - **内存**：采用与 macOS 活动监视器一致的算法（`App + 联动 + 压缩`），调用 `host_statistics64` 并直读内核内存压力等级（`kern.memorystatus_vm_pressure_level`）。
@@ -94,7 +94,7 @@
 
 ### 方式一：直接下载预编译 `.dmg` 安装包（推荐）
 
-1. 前往 [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) 下载 **`QuotaPulse-v0.1.0-macos-arm64.dmg`**（约 `1.8 MB`，仅支持 Apple Silicon）。
+1. 前往 [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) 下载 **`QuotaPulse-v0.1.1-macos-arm64.dmg`**（约 `1.8 MB`，仅支持 Apple Silicon）。
 2. 双击打开 `.dmg`，将 **QuotaPulse** 拖入 **Applications（应用程序）** 文件夹。
 3. 预发布版本采用本地自签名，如首次打开遇到 macOS 安全拦截，在终端执行一次解除隔离属性即可：
    ```bash
@@ -114,7 +114,7 @@ swift test
 ./scripts/build_and_install.sh
 
 # 或打包生成可分发的 Apple Silicon .dmg 安装镜像（输出至 ./dist/）
-./scripts/package_dmg.sh 0.1.0
+./scripts/package_dmg.sh 0.1.1
 
 # 启动应用
 open -a QuotaPulse

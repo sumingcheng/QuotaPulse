@@ -5,6 +5,12 @@ All notable changes to **QuotaPulse** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-20
+
+### Changed
+- **Dynamic `5h` & `Weekly` Quota Rings**: Split `AGY` and `Codex` into per-window circular gauges (`AGY 5h`, `AGY 周`, `Codex 5h`, `Codex 周`) separated by subtle hairlines, dynamically resizing the popover width. Providers without a 5-hour window (e.g., Codex PRO Weekly-only) automatically omit the `5h` ring.
+- **Per-Window Detail Inspection**: Clicking `AGY 5h` or `AGY 周` reveals only that window's model-group breakdown (`Gemini` and `Claude / GPT`).
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

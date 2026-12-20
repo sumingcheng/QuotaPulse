@@ -3,16 +3,36 @@ import SwiftUI
 
 struct PopoverView: View {
     @ObservedObject var store: MonitorStore
-    var onPreferredHeightChange: ((CGFloat) -> Void)? = nil
+    var onPreferredSizeChange: ((CGSize) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var selectedRing: RingKind?
+    @State private var selectedRing: RingSelection?
 
-    enum RingKind: Equatable {
-        case cpu, memory, agy, codex
+    enum RingSelection: Equatable {
+        case cpu
+        case memory
+        case quota(providerCode: String, ringId: String)
+    }
+
+    private var agyRings: [QuotaWindowRing] {
+        store.agy.windowRings(displayPrefix: "AGY")
+    }
+
+    private var codexRings: [QuotaWindowRing] {
+        store.codex.windowRings(displayPrefix: "Codex")
+    }
+
+    private var computedWidth: CGFloat {
+        let ringCount = 2 + agyRings.count + codexRings.count
+        let tileWidth: CGFloat = 66
+        let dividerWidth: CGFloat = 9
+        let horizontalPadding: CGFloat = 24
+        return CGFloat(ringCount) * tileWidth + dividerWidth * 2 + horizontalPadding
     }
 
     var body: some View {
+        let width = computedWidth
+
         VStack(spacing: 8) {
             ringsRow
 
@@ -23,28 +43,29 @@ struct PopoverView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 12)
-        .frame(width: 296, alignment: .top)
+        .frame(width: width, alignment: .top)
         .fixedSize(horizontal: false, vertical: true)
         .background(
             GeometryReader { geo in
-                Color.clear.preference(key: PopoverContentHeightKey.self, value: geo.size.height)
+                Color.clear.preference(key: PopoverContentSizeKey.self, value: geo.size)
             }
         )
-        .onPreferenceChange(PopoverContentHeightKey.self) { height in
-            guard height > 1 else { return }
-            onPreferredHeightChange?(ceil(height))
+        .onPreferenceChange(PopoverContentSizeKey.self) { size in
+            guard size.width > 1, size.height > 1 else { return }
+            onPreferredSizeChange?(CGSize(width: ceil(size.width), height: ceil(size.height)))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .clipped()
     }
 
-    // MARK: - 4 Apple-Style Circular Rings
+    // MARK: - Dynamic Apple-Style Circular Rings (System | AGY | Codex)
 
     private var ringsRow: some View {
         let cpu = store.system.cpu
         let mem = store.system.memory
 
         return HStack(spacing: 0) {
+            // Section 1: Hardware (CPU & Memory)
             RingGaugeTile(
                 title: "CPU",
                 subtitle: "\(cpu.coreCount)核",
@@ -67,49 +88,62 @@ struct PopoverView: View {
                 toggleSelection(.memory)
             }
 
-            // Whisper-thin divider separating System (left) and AI Quotas (right)
-            Rectangle()
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08))
-                .frame(width: 0.5, height: 38)
-                .padding(.bottom, 16)
-                .padding(.horizontal, 4)
+            hairlineDivider
 
-            RingGaugeTile(
-                title: "AGY",
-                subtitle: agySubtitle,
-                valueText: quotaValueText(store.agy),
-                progress: Double(store.agy.headlineRemainingPercent ?? 0) / 100.0,
-                tint: quotaRingColor(store.agy),
-                isSelected: selectedRing == .agy
-            ) {
-                toggleSelection(.agy)
+            // Section 2: Antigravity (5h / Weekly — only shown if active)
+            ForEach(agyRings) { ring in
+                let sel = RingSelection.quota(providerCode: store.agy.shortCode, ringId: ring.id)
+                RingGaugeTile(
+                    title: ring.title,
+                    subtitle: ringSubtitle(ring, planBadge: nil),
+                    valueText: ringValueText(ring),
+                    progress: (ring.remainingPercent ?? 0) / 100.0,
+                    tint: ringColor(ring),
+                    isSelected: selectedRing == sel
+                ) {
+                    toggleSelection(sel)
+                }
             }
 
-            RingGaugeTile(
-                title: "Codex",
-                subtitle: codexSubtitle,
-                valueText: quotaValueText(store.codex),
-                progress: Double(store.codex.headlineRemainingPercent ?? 0) / 100.0,
-                tint: quotaRingColor(store.codex),
-                isSelected: selectedRing == .codex
-            ) {
-                toggleSelection(.codex)
+            hairlineDivider
+
+            // Section 3: Codex (5h / Weekly — only shown if active)
+            ForEach(codexRings) { ring in
+                let sel = RingSelection.quota(providerCode: store.codex.shortCode, ringId: ring.id)
+                RingGaugeTile(
+                    title: ring.title,
+                    subtitle: ringSubtitle(ring, planBadge: store.codex.planBadge),
+                    valueText: ringValueText(ring),
+                    progress: (ring.remainingPercent ?? 0) / 100.0,
+                    tint: ringColor(ring),
+                    isSelected: selectedRing == sel
+                ) {
+                    toggleSelection(sel)
+                }
             }
         }
     }
 
-    private func toggleSelection(_ kind: RingKind) {
+    private var hairlineDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08))
+            .frame(width: 0.5, height: 38)
+            .padding(.bottom, 16)
+            .padding(.horizontal, 4)
+    }
+
+    private func toggleSelection(_ target: RingSelection) {
         withAnimation(.easeInOut(duration: 0.16)) {
-            selectedRing = (selectedRing == kind) ? nil : kind
+            selectedRing = (selectedRing == target) ? nil : target
         }
     }
 
     // MARK: - On-Demand Detail Capsule (Appears only when tapping a ring)
 
     @ViewBuilder
-    private func detailDrawer(for kind: RingKind) -> some View {
+    private func detailDrawer(for selection: RingSelection) -> some View {
         Group {
-            switch kind {
+            switch selection {
             case .cpu:
                 let c = store.system.cpu
                 HStack {
@@ -134,11 +168,12 @@ struct PopoverView: View {
                 .font(.system(size: 10).monospacedDigit())
                 .foregroundStyle(.secondary)
 
-            case .agy:
-                quotaDetailContent(store.agy)
-
-            case .codex:
-                quotaDetailContent(store.codex)
+            case .quota(let code, let ringId):
+                if code == store.agy.shortCode {
+                    quotaRingDetail(snapshot: store.agy, rings: agyRings, ringId: ringId)
+                } else {
+                    quotaRingDetail(snapshot: store.codex, rings: codexRings, ringId: ringId)
+                }
             }
         }
         .padding(.horizontal, 10)
@@ -148,27 +183,45 @@ struct PopoverView: View {
     }
 
     @ViewBuilder
-    private func quotaDetailContent(_ snapshot: ProviderQuotaSnapshot) -> some View {
+    private func quotaRingDetail(snapshot: ProviderQuotaSnapshot, rings: [QuotaWindowRing], ringId: String) -> some View {
+        let matched = rings.first(where: { $0.id == ringId })
+        let items = matched?.detailBuckets ?? snapshot.buckets
+
         switch snapshot.status {
         case .ok:
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(snapshot.buckets) { b in
+                ForEach(items) { b in
                     HStack(spacing: 6) {
-                        Text(snapshot.buckets.count > 1 ? "\(b.group) · \(shortWindow(b.label))" : "\(snapshot.planBadge ?? snapshot.providerName) · \(shortWindow(b.label))")
+                        let leftLabel: String = {
+                            if items.count > 1 {
+                                return "\(b.group) · \(shortWindow(b.label))"
+                            }
+                            if let plan = snapshot.planBadge {
+                                return "\(snapshot.providerName) \(plan) · \(shortWindow(b.label))"
+                            }
+                            return "\(b.group) · \(shortWindow(b.label))"
+                        }()
+
+                        Text(leftLabel)
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer()
                         if let reset = PulseFormatting.formatResetCountdown(to: b.resetAt) {
-                            Text(reset)
+                            Text("重置 \(reset)")
                                 .font(.system(size: 9.5).monospacedDigit())
                                 .foregroundStyle(.tertiary)
                         }
                         Text(String(format: "%.0f%%", b.remainingPercent))
                             .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
                             .foregroundStyle(quotaTextColor(b.remainingPercent))
-                            .frame(width: 32, alignment: .trailing)
+                            .frame(width: 34, alignment: .trailing)
                     }
+                }
+                if let credits = snapshot.creditsNote {
+                    Text(credits)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.tertiary)
                 }
             }
         case .idle, .loading:
@@ -182,42 +235,28 @@ struct PopoverView: View {
         }
     }
 
-    // MARK: - Subtitles & Colors
+    // MARK: - Formatting & Colors
 
-    private var agySubtitle: String {
-        guard let tightest = store.agy.buckets.min(by: { $0.remainingPercent < $1.remainingPercent }) else {
-            return statusShortLabel(store.agy.status)
+    private func ringValueText(_ ring: QuotaWindowRing) -> String {
+        if let pct = ring.remainingPercent {
+            return "\(Int(pct.rounded()))%"
         }
-        if let reset = PulseFormatting.formatResetCountdown(to: tightest.resetAt) {
+        return ring.status == .loading ? "…" : "--"
+    }
+
+    private func ringSubtitle(_ ring: QuotaWindowRing, planBadge: String?) -> String {
+        if ring.status != .ok {
+            switch ring.status {
+            case .idle, .loading: return "读取中"
+            case .unavailable: return "未就绪"
+            case .error: return "异常"
+            case .ok: break
+            }
+        }
+        if let reset = PulseFormatting.formatResetCountdown(to: ring.resetAt) {
             return compactCountdown(reset)
         }
-        return shortWindow(tightest.label)
-    }
-
-    private var codexSubtitle: String {
-        guard let tightest = store.codex.buckets.min(by: { $0.remainingPercent < $1.remainingPercent }) else {
-            return statusShortLabel(store.codex.status)
-        }
-        if let reset = PulseFormatting.formatResetCountdown(to: tightest.resetAt) {
-            return compactCountdown(reset)
-        }
-        return store.codex.planBadge ?? shortWindow(tightest.label)
-    }
-
-    private func statusShortLabel(_ status: QuotaProviderStatus) -> String {
-        switch status {
-        case .idle, .loading: return "读取中"
-        case .unavailable: return "未就绪"
-        case .error: return "异常"
-        case .ok: return "正常"
-        }
-    }
-
-    private func quotaValueText(_ snapshot: ProviderQuotaSnapshot) -> String {
-        if let pct = snapshot.headlineRemainingPercent {
-            return "\(pct)%"
-        }
-        return snapshot.status == .loading ? "…" : "--"
+        return planBadge ?? "满额"
     }
 
     private func shortWindow(_ label: String) -> String {
@@ -253,8 +292,8 @@ struct PopoverView: View {
         }
     }
 
-    private func quotaRingColor(_ snapshot: ProviderQuotaSnapshot) -> Color {
-        guard let pct = snapshot.headlineRemainingPercent else {
+    private func ringColor(_ ring: QuotaWindowRing) -> Color {
+        guard let pct = ring.remainingPercent else {
             return Color.secondary.opacity(0.4)
         }
         if pct <= 10 { return Color(nsColor: .systemRed) }
@@ -373,9 +412,12 @@ private struct RingGaugeTile: View {
     }
 }
 
-private struct PopoverContentHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
+private struct PopoverContentSizeKey: PreferenceKey {
+    static let defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        let next = nextValue()
+        if next.width > 0 && next.height > 0 {
+            value = next
+        }
     }
 }

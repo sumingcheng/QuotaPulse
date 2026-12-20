@@ -95,6 +95,58 @@ final class ParserAndMetricsTests: XCTestCase {
         XCTAssertEqual(snapshot.buckets[1].label, "5h")
         XCTAssertEqual(Int(snapshot.buckets[1].remainingPercent), 88)
         XCTAssertEqual(snapshot.headlineRemainingPercent, 57)
+
+        // Codex with BOTH 5h and Weekly should emit 2 rings ordered 5h then Weekly
+        let rings = snapshot.windowRings(displayPrefix: "Codex")
+        XCTAssertEqual(rings.map(\.title), ["Codex 5h", "Codex 周"])
+        XCTAssertEqual(Int(rings[0].remainingPercent ?? -1), 88)
+        XCTAssertEqual(Int(rings[1].remainingPercent ?? -1), 57)
+    }
+
+    func testWindowRingsOmitsMissingFiveHourLimit() throws {
+        // Codex PRO with Weekly only (secondary == null) must NOT show a 5h ring
+        let weeklyOnly = """
+        {
+          "id": 2,
+          "result": {
+            "rateLimits": {
+              "limitId": "codex",
+              "planType": "pro",
+              "primary": {
+                "usedPercent": 1,
+                "windowDurationMins": 10080,
+                "resetsAt": 1797905193
+              },
+              "secondary": null
+            }
+          }
+        }
+        """.data(using: .utf8)!
+
+        let codexSnap = try CodexQuotaProvider.parseRateLimitsRPC(jsonLine: weeklyOnly)
+        let codexRings = codexSnap.windowRings(displayPrefix: "Codex")
+        XCTAssertEqual(codexRings.count, 1)
+        XCTAssertEqual(codexRings[0].title, "Codex 周")
+        XCTAssertEqual(Int(codexRings[0].remainingPercent ?? -1), 99)
+
+        // AGY with 5h + Weekly across two model groups collapses into 2 window rings
+        let agySnap = ProviderQuotaSnapshot(
+            providerName: "Antigravity",
+            shortCode: "AGY",
+            buckets: [
+                QuotaBucket(id: "g-5h", group: "Gemini", label: "5h", remainingPercent: 99, resetAt: nil),
+                QuotaBucket(id: "g-wk", group: "Gemini", label: "Weekly", remainingPercent: 95, resetAt: nil),
+                QuotaBucket(id: "c-5h", group: "Claude / GPT", label: "5h", remainingPercent: 100, resetAt: nil),
+                QuotaBucket(id: "c-wk", group: "Claude / GPT", label: "Weekly", remainingPercent: 100, resetAt: nil)
+            ],
+            status: .ok
+        )
+        let agyRings = agySnap.windowRings(displayPrefix: "AGY")
+        XCTAssertEqual(agyRings.map(\.title), ["AGY 5h", "AGY 周"])
+        XCTAssertEqual(agyRings[0].detailBuckets.count, 2)
+        XCTAssertEqual(agyRings[1].detailBuckets.count, 2)
+        XCTAssertEqual(Int(agyRings[0].remainingPercent ?? -1), 99)
+        XCTAssertEqual(Int(agyRings[1].remainingPercent ?? -1), 95)
     }
 
     func testSystemMonitorSamplesRealHostMetrics() {

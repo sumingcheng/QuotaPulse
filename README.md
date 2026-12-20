@@ -60,7 +60,7 @@ Most developer status bar utilities either wrap a Chromium runtime (Electron) or
 
 ## Features
 
-- **Zero-Chrome Apple 4-Ring Popover (`296 × 111 pt`)**: Four circular Activity/Battery-style rings (`CPU`, `Memory` | `AGY`, `Codex`) with no header bar, branding, or buttons; tap any ring to inspect details smoothly, and right-click the menu bar icon for settings or quit.
+- **Zero-Chrome Dynamic Apple Ring Popover**: Shows `CPU`, `Memory` | `AGY 5h` & `AGY Weekly` | `Codex 5h` & `Codex Weekly` as pure circular gauges with no header chrome or buttons. Providers without a 5-hour cap automatically omit the 5h ring; tap any ring to smoothly inspect details, and right-click the menu bar icon for settings or quit.
 - **Direct Mach Kernel Telemetry (Zero Subprocesses)**
   - **CPU**: Reads kernel ticks directly via `host_processor_info` (total, user, system, core count, and 1m/5m load averages). Never spawns `top` or `ps`.
   - **Memory**: Matches macOS Activity Monitor (`App + Wired + Compressed`) via `host_statistics64` plus real-time kernel memory pressure (`kern.memorystatus_vm_pressure_level`).
@@ -115,7 +115,7 @@ flowchart LR
 
 ### Option 1: Download Pre-Built macOS DMG (Recommended)
 
-1. Download **`QuotaPulse-v0.1.0-macos-arm64.dmg`** from [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) (~1.8 MB, Apple Silicon only).
+1. Download **`QuotaPulse-v0.1.1-macos-arm64.dmg`** from [GitHub Releases](https://github.com/sumingcheng/QuotaPulse/releases/latest) (~1.8 MB, Apple Silicon only).
 2. Open the `.dmg` and drag **QuotaPulse** into **Applications**.
 3. Since pre-release builds are ad-hoc signed, if macOS blocks the first launch, run once in Terminal:
    ```bash
@@ -136,7 +136,7 @@ swift test
 ./scripts/build_and_install.sh
 
 # Or package a distributable Apple Silicon .dmg into ./dist/
-./scripts/package_dmg.sh 0.1.0
+./scripts/package_dmg.sh 0.1.1
 
 # Launch QuotaPulse
 open -a QuotaPulse

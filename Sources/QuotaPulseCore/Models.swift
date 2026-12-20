@@ -151,6 +151,34 @@ public enum QuotaProviderStatus: Sendable, Equatable {
     case error(String)
 }
 
+public struct QuotaWindowRing: Sendable, Identifiable, Equatable {
+    public let id: String
+    public let windowKey: String
+    public let title: String
+    public let remainingPercent: Double?
+    public let resetAt: Date?
+    public let detailBuckets: [QuotaBucket]
+    public let status: QuotaProviderStatus
+
+    public init(
+        id: String,
+        windowKey: String,
+        title: String,
+        remainingPercent: Double?,
+        resetAt: Date?,
+        detailBuckets: [QuotaBucket],
+        status: QuotaProviderStatus
+    ) {
+        self.id = id
+        self.windowKey = windowKey
+        self.title = title
+        self.remainingPercent = remainingPercent
+        self.resetAt = resetAt
+        self.detailBuckets = detailBuckets
+        self.status = status
+    }
+}
+
 public struct ProviderQuotaSnapshot: Sendable, Equatable {
     public let providerName: String
     public let shortCode: String
@@ -166,6 +194,97 @@ public struct ProviderQuotaSnapshot: Sendable, Equatable {
         guard !buckets.isEmpty else { return nil }
         guard let minVal = buckets.map(\.remainingPercent).min() else { return nil }
         return Int(minVal.rounded())
+    }
+
+    /// Builds one ring per active rolling window (e.g., `5h` and `周`).
+    /// Windows that the provider does not enforce (e.g., Codex PRO without a 5h cap) are omitted automatically.
+    public func windowRings(displayPrefix: String? = nil) -> [QuotaWindowRing] {
+        let prefix = displayPrefix ?? shortCode
+
+        guard status == .ok, !buckets.isEmpty else {
+            return [
+                QuotaWindowRing(
+                    id: "\(shortCode.lowercased())-status",
+                    windowKey: "status",
+                    title: prefix,
+                    remainingPercent: nil,
+                    resetAt: nil,
+                    detailBuckets: [],
+                    status: status
+                )
+            ]
+        }
+
+        // Preserve canonical window order: 5h -> Daily -> Weekly -> any custom window
+        var grouped: [String: [QuotaBucket]] = [:]
+        var keyOrder: [String] = []
+
+        for bucket in buckets {
+            let key = Self.normalizedWindowKey(bucket.label)
+            if grouped[key] == nil {
+                keyOrder.append(key)
+            }
+            grouped[key, default: []].append(bucket)
+        }
+
+        let sortedKeys = keyOrder.sorted { lhs, rhs in
+            let lr = Self.windowSortRank(lhs)
+            let rr = Self.windowSortRank(rhs)
+            if lr != rr { return lr < rr }
+            return lhs < rhs
+        }
+
+        return sortedKeys.compactMap { key -> QuotaWindowRing? in
+            guard let items = grouped[key], !items.isEmpty else { return nil }
+            // Pick the tightest remaining % in this window; tie-break by earliest reset time
+            let tightest = items.min { a, b in
+                if abs(a.remainingPercent - b.remainingPercent) > 0.01 {
+                    return a.remainingPercent < b.remainingPercent
+                }
+                switch (a.resetAt, b.resetAt) {
+                case let (da?, db?): return da < db
+                case (_?, nil): return true
+                default: return false
+                }
+            }
+            let suffix = Self.shortWindowDisplay(key)
+            return QuotaWindowRing(
+                id: "\(shortCode.lowercased())-\(key)",
+                windowKey: key,
+                title: "\(prefix) \(suffix)",
+                remainingPercent: tightest?.remainingPercent,
+                resetAt: tightest?.resetAt,
+                detailBuckets: items,
+                status: .ok
+            )
+        }
+    }
+
+    private static func normalizedWindowKey(_ label: String) -> String {
+        switch label.lowercased() {
+        case "5h", "5hr", "five hour": return "5h"
+        case "weekly", "7d", "week": return "weekly"
+        case "daily", "1d", "24h": return "daily"
+        default: return label.lowercased()
+        }
+    }
+
+    private static func windowSortRank(_ key: String) -> Int {
+        switch key {
+        case "5h": return 0
+        case "daily": return 1
+        case "weekly": return 2
+        default: return 3
+        }
+    }
+
+    private static func shortWindowDisplay(_ key: String) -> String {
+        switch key {
+        case "5h": return "5h"
+        case "daily": return "日"
+        case "weekly": return "周"
+        default: return key
+        }
     }
 
     public init(

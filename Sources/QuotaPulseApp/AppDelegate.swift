@@ -9,8 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var popover: NSPopover?
     private var store: MonitorStore?
     private var wakeObserver: NSObjectProtocol?
-    private let popoverWidth: CGFloat = 296
-    private let defaultPopoverHeight: CGFloat = 111
+    private let defaultPopoverSize = NSSize(width: 372, height: 111)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Prevent duplicate menu bar icons if launched more than once
@@ -110,13 +109,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             created.behavior = .transient
             created.animates = true
             created.delegate = self
-            created.contentSize = NSSize(width: popoverWidth, height: defaultPopoverHeight)
+            created.contentSize = defaultPopoverSize
 
             let hosting = NSHostingController(
                 rootView: PopoverView(
                     store: store,
-                    onPreferredHeightChange: { [weak self] height in
-                        self?.updatePopoverHeight(height)
+                    onPreferredSizeChange: { [weak self] size in
+                        self?.updatePopoverSize(size)
                     }
                 )
             )
@@ -133,13 +132,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         pop.contentViewController?.view.window?.makeKey()
     }
 
-    private func updatePopoverHeight(_ targetHeight: CGFloat) {
-        let clamped = max(92, min(420, ceil(targetHeight)))
+    private func updatePopoverSize(_ target: CGSize) {
+        let clampedW = max(280, min(520, ceil(target.width)))
+        let clampedH = max(92, min(420, ceil(target.height)))
         DispatchQueue.main.async { [weak self] in
             guard let self, let pop = self.popover else { return }
-            guard abs(pop.contentSize.height - clamped) > 0.5 else { return }
+            let cur = pop.contentSize
+            guard abs(cur.width - clampedW) > 0.5 || abs(cur.height - clampedH) > 0.5 else { return }
 
-            let targetSize = NSSize(width: self.popoverWidth, height: clamped)
+            let targetSize = NSSize(width: clampedW, height: clampedH)
             if pop.isShown {
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.18

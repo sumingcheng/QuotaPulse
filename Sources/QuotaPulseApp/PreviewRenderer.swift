@@ -93,7 +93,7 @@ enum PreviewRenderer {
         hosting.appearance = appearance
 
         let fitting = hosting.fittingSize
-        let size = NSSize(width: 296, height: ceil(fitting.height))
+        let size = NSSize(width: ceil(fitting.width), height: ceil(fitting.height))
         hosting.frame = NSRect(origin: .zero, size: size)
         hosting.layoutSubtreeIfNeeded()
 
@@ -138,7 +138,7 @@ enum PreviewRenderer {
         isDark: Bool
     ) -> Data {
         let popSize = popoverBitmap.size
-        let canvasW: CGFloat = 440
+        let canvasW: CGFloat = max(440, popSize.width + 96)
         let barH: CGFloat = 30
         let gapTop: CGFloat = 12
         let padBottom: CGFloat = 24
