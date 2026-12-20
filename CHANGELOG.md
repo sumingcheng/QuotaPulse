@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-21
+
+### Changed
+- **Clear Antigravity `Claude/GPT` Pool Naming**: Renamed Antigravity's third-party model pool prefix in `L10n.agyGroupPrefix` from `第三方` / `Partner` to `Claude/GPT` across both English and Simplified Chinese so the ring reads `Claude/GPT 周` / `Claude/GPT 7d`—matching `agy`'s `"Claude and GPT models"` without colliding with standalone Claude Code rings (`Claude 周` / `Claude 7d`).
+- **Crisp Single-Line Ring Labels & Explicit Provider Attribution**: Added `.minimumScaleFactor(0.82)` and fixed `13pt` title height on `RingGaugeTile` so `Claude/GPT 周` and `Claude/GPT 7d` fit cleanly inside 66pt tiles without truncation while locking all subtitle baselines across neighboring rings, and included the provider name in single-bucket detail rows without a plan badge (e.g., `Antigravity · Claude / GPT · 周`).
+- **Apple-Native `0%` Exhausted Quota Ring State**: Quota rings at `0%` remaining (`.ok` status only; never applied to CPU or Memory) now render a soft crimson track with high-contrast semantic red `0%` center text in both Dark and Light Mode while keeping the reset countdown subtitle in muted secondary.
+
 ## [0.5.0] - 2026-12-20
 
 ### Added
@@ -106,7 +113,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - One-shot `--probe` diagnostic CLI mode.
   - `scripts/build_and_install.sh` for local install and `scripts/package_dmg.sh` for building compressed Apple Silicon `.dmg` installers (~1.8 MB) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/sumingcheng/QuotaPulse/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/sumingcheng/QuotaPulse/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/sumingcheng/QuotaPulse/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/sumingcheng/QuotaPulse/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/sumingcheng/QuotaPulse/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/sumingcheng/QuotaPulse/compare/v0.3.0...v0.3.1

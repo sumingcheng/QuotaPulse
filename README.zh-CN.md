@@ -57,7 +57,7 @@
 
 - **等宽数字渲染**（`monospacedDigit`）：数值跳动时菜单栏宽度纹丝不动，零抖动。
 - **语义化告警着色**：日常保持系统原生单色风格，仅在 CPU/内存飙高、内存压力升高或剩余额度低于 25% / 10%（仅图标模式脉搏点为 20% / 10%）时自动高亮为橙色/红色。
-- **AGY 独立模型池清晰可见**：在仅图标悬停摘要与圆环卡片中，Antigravity 会将独立的 `Gemini` 与 `第三方`（Claude / GPT）配额池自动拆开展示，第三方池耗尽时绝不遮挡健康的 Gemini 余量。
+- **AGY 独立模型池清晰可见**：在仅图标悬停摘要与圆环卡片中，Antigravity 会将独立的 `Gemini` 与 `Claude/GPT` 配额池自动拆开展示，Claude/GPT 池耗尽时绝不遮挡健康的 Gemini 余量。
 
 ---
 
@@ -80,7 +80,7 @@
 
 - **极简动态 Apple 圆环小卡片**：无标题栏、无多余装饰，左键点开即纯粹呈现 `CPU` / `内存` 与当前活跃 AI 额度圆环（`AGY`、`Codex`、`Claude`），仅在右上角提供克制的设置齿轮入口。轻点任意圆环平滑展开毛玻璃明细抽屉（CPU 用户/系统态与负载、内存分布与压力指示灯、或各模型池剩余百分比、重置倒计时与 Credits），点击右上角齿轮或按 `⌘,` 即可打开原生设置窗口。
 - **原生 macOS 设置窗口与深浅外观主题**：采用苹果「系统设置」风格分组卡片布局，涵盖 **常规**（开机自启、语言、外观主题）、**菜单栏**（菜单栏样式、内存显示单位）、**额度查询与刷新**（刷新频率、`agy` / `codex` / `claude` 实时连接状态与配置提示、立即刷新）与 **关于** 底部栏。支持 `跟随系统` / `浅色` / `深色` 外观实时热切换（弹窗与设置窗口同步生效），关闭设置窗口即释放 SwiftUI 视图树以保持极低常驻内存。
-- **AGY 独立 `Gemini` 与 `第三方` 模型池拆分**：解析 `agy usage --json`，自动过滤已禁用和已过期配额桶，并将 Antigravity 的 `Gemini` 与 `第三方`（Claude / GPT）独立配额池拆分为独立圆环展示。自动从标准 `PATH`、Homebrew、`nvm`、桌面版内置 Helper（`/Applications/Antigravity.app`、`/Applications/Gemini.app`）与 `~/.gemini/bin` 发现新版 `agy`（v1.5.22+），自动跳过旧版副本。
+- **AGY 独立 `Gemini` 与 `Claude/GPT` 模型池拆分**：解析 `agy usage --json`，自动过滤已禁用和已过期配额桶，并将 Antigravity 的 `Gemini` 与 `Claude/GPT` 独立配额池拆分为独立圆环展示。自动从标准 `PATH`、Homebrew、`nvm`、桌面版内置 Helper（`/Applications/Antigravity.app`、`/Applications/Gemini.app`）与 `~/.gemini/bin` 发现新版 `agy`（v1.5.22+），自动跳过旧版副本。
 - **未安装 / 未配置数据源自动隐身**：本机未安装或尚未完成登录配置的 CLI 自动判定为 `.notInstalled` / `.unavailable`，在菜单栏和弹窗中完全隐藏、零视觉噪音；无 5 小时限制的订阅周期（如 Codex 周限额计划）也会自动省去 `5h` 圆环。
 - **原生中英双语（默认跟随系统）**：自动识别 macOS 系统首选语言（`CFBundleLocalizations = ["en", "zh_CN"]`），并支持在设置窗口或右键菜单「语言」中一键热切换 `跟随系统` / `English` / `简体中文`，无需重启即时生效。
 - **Mach 内核直采系统指标（零子进程与零 VM 分配）**

@@ -64,7 +64,7 @@ public enum L10n {
             return "Gemini"
         }
         if lower.contains("claude") || lower.contains("gpt") || lower.contains("3p") || lower.contains("partner") {
-            return lang == .chinese ? "第三方" : "Partner"
+            return "Claude/GPT"
         }
         return group
     }

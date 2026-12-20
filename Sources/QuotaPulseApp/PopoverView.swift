@@ -167,13 +167,15 @@ struct PopoverView: View {
 
                 ForEach(section.rings) { ring in
                     let sel = RingSelection.quota(providerCode: section.snapshot.shortCode, ringId: ring.id)
+                    let exhausted = ring.status == .ok && ring.remainingPercent.map { Int($0.rounded()) == 0 } == true
                     RingGaugeTile(
                         title: ring.title,
                         subtitle: ringSubtitle(ring, planBadge: section.snapshot.planBadge, asOf: now),
                         valueText: ringValueText(ring),
                         progress: (ring.remainingPercent ?? 0) / 100.0,
                         tint: ringColor(ring),
-                        isSelected: selectedRing == sel
+                        isSelected: selectedRing == sel,
+                        isExhausted: exhausted
                     ) {
                         toggleSelection(sel)
                     }
@@ -269,7 +271,10 @@ struct PopoverView: View {
                             if let plan = snapshot.planBadge {
                                 return "\(snapshot.providerName) \(plan) · \(shortWindow(b.label))"
                             }
-                            return "\(b.group) · \(shortWindow(b.label))"
+                            if b.group.caseInsensitiveCompare(snapshot.providerName) == .orderedSame {
+                                return "\(b.group) · \(shortWindow(b.label))"
+                            }
+                            return "\(snapshot.providerName) · \(b.group) · \(shortWindow(b.label))"
                         }()
 
                         Text(leftLabel)
@@ -443,6 +448,7 @@ private struct RingGaugeTile: View {
     let progress: Double
     let tint: Color
     let isSelected: Bool
+    var isExhausted: Bool = false
     let onTap: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -465,13 +471,15 @@ private struct RingGaugeTile: View {
 
                     Circle()
                         .stroke(
-                            Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10),
+                            isExhausted
+                                ? Color(nsColor: .systemRed).opacity(colorScheme == .dark ? 0.34 : 0.28)
+                                : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10),
                             lineWidth: lineWidth
                         )
                         .frame(width: ringSize, height: ringSize)
 
                     Circle()
-                        .trim(from: 0, to: clampedProgress)
+                        .trim(from: 0, to: isExhausted ? 0 : clampedProgress)
                         .stroke(
                             AngularGradient(
                                 gradient: Gradient(colors: [tint.opacity(0.72), tint]),
@@ -487,7 +495,13 @@ private struct RingGaugeTile: View {
 
                     Text(valueText)
                         .font(.system(size: 12.5, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(
+                            isExhausted
+                                ? (colorScheme == .dark
+                                    ? Color(nsColor: .systemRed)
+                                    : Color(red: 0.78, green: 0.14, blue: 0.16))
+                                : Color.primary
+                        )
                         .lineLimit(1)
                 }
 
@@ -496,6 +510,8 @@ private struct RingGaugeTile: View {
                         .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? .primary : .secondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                        .frame(height: 13)
 
                     Text(subtitle)
                         .font(.system(size: 8.5, weight: .regular).monospacedDigit())

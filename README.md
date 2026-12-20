@@ -57,7 +57,7 @@ Compact   (Optional, ~181pt):  C 8% · M 64% · A 96% · X 56%
 
 - **Monospaced tabular digits** prevent menu bar width jitter as values change.
 - **Automatic semantic tinting** keeps the menu bar monochrome when healthy, shifting to orange/red only when CPU/Memory spikes, memory pressure elevates, or remaining AI quota drops below 25% / 10% (20% / 10% for the Icon Only pulse dot).
-- **Independent AGY pool visibility**: In Icon Only hover tooltips and the ring popover, Antigravity splits independent `Gemini` and `Partner` (Claude/GPT) pools automatically so an exhausted partner pool never masks healthy Gemini headroom.
+- **Independent AGY pool visibility**: In Icon Only hover tooltips and the ring popover, Antigravity splits independent `Gemini` and `Claude/GPT` pools automatically so an exhausted Claude/GPT pool never masks healthy Gemini headroom.
 
 ---
 
@@ -80,7 +80,7 @@ Most developer status bar utilities either embed a Chromium runtime (Electron) o
 
 - **Minimal Dynamic Apple Ring Popover**: Shows `CPU` & `Memory` alongside active AI quota rings (`AGY`, `Codex`, `Claude`) as pure circular gauges with only a subtle top-right settings gear (`gearshape`). Tap any ring to expand its frosted detail drawer (CPU user/sys + load, Memory breakdown + pressure, or per-model/window percentages, reset countdowns, and credits), or click the gear / press `⌘,` to open Settings.
 - **Native macOS Settings Window & Live Appearance Themes**: Apple System Settings–style grouped-card preferences window organizing **General** (Launch at Login, Language, Appearance), **Menu Bar** (Style, Memory unit), **Quota Polling** (interval, live `agy` / `codex` / `claude` connection status & hints, Refresh Now), and **About**. Switch between **System**, **Light**, and **Dark** themes live across both the popover and Settings window—and the Settings `NSHostingController` tears down automatically when closed to keep idle memory minimal.
-- **Independent AGY `Gemini` & `Partner` Pools**: Parses `agy usage --json`, filters disabled and expired buckets, and splits independent Antigravity model pools (`Gemini` vs. `Partner` Claude/GPT) into separate rings automatically. Auto-discovers `agy` v1.5.22+ from standard `PATH`, Homebrew, `nvm`, desktop app helpers (`/Applications/Antigravity.app`, `/Applications/Gemini.app`), and `~/.gemini/bin`, skipping older `< v1.5.22` copies.
+- **Independent AGY `Gemini` & `Claude/GPT` Pools**: Parses `agy usage --json`, filters disabled and expired buckets, and splits independent Antigravity model pools (`Gemini` vs. `Claude/GPT`) into separate rings automatically. Auto-discovers `agy` v1.5.22+ from standard `PATH`, Homebrew, `nvm`, desktop app helpers (`/Applications/Antigravity.app`, `/Applications/Gemini.app`), and `~/.gemini/bin`, skipping older `< v1.5.22` copies.
 - **Auto-Hide Uninstalled & Unconfigured Providers**: Providers whose CLI is not installed or not yet signed in/configured resolve to `.notInstalled` / `.unavailable` and stay completely hidden in both the menu bar and popover. Absent windows (such as weekly-only Codex plans without a 5-hour cap) are omitted automatically.
 - **Bilingual UI (English & 简体中文)**: Automatically follows your macOS system language by default (`CFBundleLocalizations = ["en", "zh_CN"]`), with instant live switching (`Follow System` / `English` / `简体中文`) from either the Settings window or the right-click menu—no restart required.
 - **Direct Mach Kernel Telemetry (Zero Subprocesses)**

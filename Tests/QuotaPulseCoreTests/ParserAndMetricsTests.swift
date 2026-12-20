@@ -58,10 +58,12 @@ final class ParserAndMetricsTests: XCTestCase {
         XCTAssertEqual(snapshot.headlineRemainingPercent(asOf: now), 96)
 
         // After gemini-5h expires (16:00Z), headline and rings must exclude expired 5h bucket
-        // and split independent AGY pools (Gemini vs Partner) cleanly.
+        // and split independent AGY pools (Gemini vs Claude/GPT) cleanly.
         let after5h = ISO8601DateFormatter().date(from: "2026-12-19T16:00:00Z")!
         let ringsAfter5h = snapshot.windowRings(displayPrefix: "AGY", language: .english, asOf: after5h)
-        XCTAssertEqual(ringsAfter5h.map(\.title), ["Gemini 7d", "Partner 7d"])
+        XCTAssertEqual(ringsAfter5h.map(\.title), ["Gemini 7d", "Claude/GPT 7d"])
+        let ringsAfter5hZH = snapshot.windowRings(displayPrefix: "AGY", language: .chinese, asOf: after5h)
+        XCTAssertEqual(ringsAfter5hZH.map(\.title), ["Gemini 周", "Claude/GPT 周"])
     }
 
     func testAntigravityFiltersDisabledBucketsAndSplitsIndependentGroups() throws {
@@ -124,14 +126,14 @@ final class ParserAndMetricsTests: XCTestCase {
         XCTAssertFalse(snapshot.buckets.contains { $0.id == "3p-5h" })
 
         let ringsZH = snapshot.windowRings(displayPrefix: "AGY", language: .chinese, asOf: now)
-        XCTAssertEqual(ringsZH.map(\.title), ["Gemini 5h", "Gemini 周", "第三方 周"])
+        XCTAssertEqual(ringsZH.map(\.title), ["Gemini 5h", "Gemini 周", "Claude/GPT 周"])
         XCTAssertEqual(Int((ringsZH[0].remainingPercent ?? -1).rounded()), 93)
         XCTAssertNotNil(ringsZH[0].resetAt)
         XCTAssertEqual(Int((ringsZH[1].remainingPercent ?? -1).rounded()), 95)
         XCTAssertEqual(Int((ringsZH[2].remainingPercent ?? -1).rounded()), 0)
 
         let ringsEN = snapshot.windowRings(displayPrefix: "AGY", language: .english, asOf: now)
-        XCTAssertEqual(ringsEN.map(\.title), ["Gemini 5h", "Gemini 7d", "Partner 7d"])
+        XCTAssertEqual(ringsEN.map(\.title), ["Gemini 5h", "Gemini 7d", "Claude/GPT 7d"])
 
         let tooltipZH = PulseFormatting.menuBarSummaryText(
             system: .empty,
@@ -142,7 +144,7 @@ final class ParserAndMetricsTests: XCTestCase {
             asOf: now
         )
         XCTAssertTrue(tooltipZH.contains("Gemini 93%"))
-        XCTAssertTrue(tooltipZH.contains("第三方 0%"))
+        XCTAssertTrue(tooltipZH.contains("Claude/GPT 0%"))
 
         let tooltipEN = PulseFormatting.menuBarSummaryText(
             system: .empty,
@@ -153,7 +155,7 @@ final class ParserAndMetricsTests: XCTestCase {
             asOf: now
         )
         XCTAssertTrue(tooltipEN.contains("Gemini 93%"))
-        XCTAssertTrue(tooltipEN.contains("Partner 0%"))
+        XCTAssertTrue(tooltipEN.contains("Claude/GPT 0%"))
     }
 
     func testCodexRateLimitsParsingAndDistinctDictKeys() throws {
@@ -380,6 +382,11 @@ final class ParserAndMetricsTests: XCTestCase {
         XCTAssertEqual(L10n.cores(10, .chinese), "10核")
         XCTAssertEqual(L10n.shortWindow("weekly", .english), "7d")
         XCTAssertEqual(L10n.shortWindow("weekly", .chinese), "周")
+        XCTAssertEqual(L10n.agyGroupPrefix("Claude and GPT models", .english), "Claude/GPT")
+        XCTAssertEqual(L10n.agyGroupPrefix("Claude and GPT models", .chinese), "Claude/GPT")
+        XCTAssertEqual(L10n.agyGroupPrefix("Partner", .chinese), "Claude/GPT")
+        XCTAssertEqual(L10n.agyGroupPrefix("3p", .english), "Claude/GPT")
+        XCTAssertEqual(L10n.agyGroupPrefix("Gemini Models", .chinese), "Gemini")
         XCTAssertEqual(L10n.statusReason(.claudeNeedsStatusLine, .english), "Configure statusLine in ~/.claude/settings.json")
         XCTAssertEqual(L10n.statusReason(.claudeNeedsStatusLine, .chinese), "请在 ~/.claude/settings.json 配置 statusLine")
         XCTAssertEqual(L10n.statusReason(.agyNotSignedIn, .english), "Run agy login in Terminal (CLI sign-in is separate from desktop app)")
